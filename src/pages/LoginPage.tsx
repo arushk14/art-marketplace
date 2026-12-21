@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, navigate } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
+import { IconField } from '@/components/ui/IconField';
 import { Mail, Lock, ArrowRight, ArrowLeft } from 'lucide-react';
 
-export function LoginPage() {
-  const { signIn } = useAuth();
+export function LoginPage({ next }: { next?: string }) {
+  const { user, isArtist, loading: authLoading, signIn } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Runs once the profile is loaded, so artists land on their own dashboard.
+  useEffect(() => {
+    if (user && !authLoading) navigate(next ?? (isArtist ? '/artist-dashboard' : '/dashboard'), { replace: true });
+  }, [user, authLoading, isArtist, next]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -18,8 +24,6 @@ export function LoginPage() {
     if (error) {
       setError(error);
       setLoading(false);
-    } else {
-      navigate('/dashboard');
     }
   };
 
@@ -35,38 +39,14 @@ export function LoginPage() {
         <p className="mt-3 font-sans text-sm text-ink-muted">Sign in to manage your collection, orders, and wishlist.</p>
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-5">
-          <div>
-            <label className="label-eyebrow block">Email</label>
-            <div className="relative mt-2">
-              <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" strokeWidth={1.5} />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="field pl-10"
-                placeholder="you@example.com"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="label-eyebrow block">Password</label>
-            <div className="relative mt-2">
-              <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" strokeWidth={1.5} />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="field pl-10"
-                placeholder="••••••••"
-              />
-            </div>
-          </div>
+          <IconField label="Email" icon={Mail} type="email" autoComplete="email" value={email} onChange={setEmail} placeholder="you@example.com" />
+          <IconField label="Password" icon={Lock} type="password" autoComplete="current-password" value={password} onChange={setPassword} placeholder="••••••••" />
+          <Link to="/forgot-password" className="inline-block font-sans text-sm text-ink-muted transition-colors hover:text-ink">
+            Forgot your password?
+          </Link>
 
           {error && (
-            <p className="rounded-lg bg-clay-50 px-4 py-3 font-sans text-sm text-clay-600">{error}</p>
+            <p role="alert" className="rounded-lg bg-clay-50 px-4 py-3 font-sans text-sm text-clay-600">{error}</p>
           )}
 
           <button type="submit" disabled={loading} className="btn-accent w-full">
@@ -83,7 +63,7 @@ export function LoginPage() {
 
         <p className="mt-6 font-sans text-sm text-ink-muted">
           Don't have an account?{' '}
-          <Link to="/signup" className="font-medium text-clay-500 transition-colors hover:text-clay-600">
+          <Link to={next ? `/signup?next=${encodeURIComponent(next)}` : '/signup'} className="font-medium text-clay-500 transition-colors hover:text-clay-600">
             Create one
           </Link>
         </p>

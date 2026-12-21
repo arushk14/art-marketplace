@@ -1,10 +1,12 @@
 import { Link, navigate } from '@/lib/router';
 import { useCart, cartStore } from '@/lib/cart';
+import { useCartRefresh } from '@/lib/useCartRefresh';
 import { formatPrice } from '@/lib/format';
 import { ShoppingBag, ArrowRight, Trash2 } from 'lucide-react';
 
 export function CartPage() {
   const items = useCart();
+  const { removed } = useCartRefresh();
   const subtotal = items.reduce((sum, i) => sum + i.price, 0);
 
   if (items.length === 0) {
@@ -16,7 +18,9 @@ export function CartPage() {
         <div>
           <p className="font-serif text-3xl text-ink">Your cart is empty</p>
           <p className="mt-2 font-sans text-sm text-ink-muted">
-            Discover original pieces from artists around the world.
+            {removed.length > 0
+              ? `No longer available: ${removed.join(', ')}`
+              : 'Discover original pieces from artists around the world.'}
           </p>
         </div>
         <Link to="/shop" className="btn-primary">
@@ -33,6 +37,12 @@ export function CartPage() {
       <h1 className="mt-3 font-serif text-5xl font-light tracking-tightish text-ink animate-fade-up-d1">
         Your selection
       </h1>
+
+      {removed.length > 0 && (
+        <p role="status" className="mt-6 rounded-lg bg-amber-50 px-4 py-3 font-sans text-sm text-amber-800">
+          No longer available and removed from your cart: {removed.join(', ')}
+        </p>
+      )}
 
       <div className="mt-12 grid gap-12 lg:grid-cols-[1.6fr_1fr]">
         {/* Items */}
@@ -89,10 +99,6 @@ export function CartPage() {
                 <dd className="font-sans text-sm font-medium text-ink">
                   {formatPrice(subtotal)}
                 </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="font-sans text-sm text-ink-muted">Shipping</dt>
-                <dd className="font-sans text-sm text-ink-muted">Calculated at checkout</dd>
               </div>
             </dl>
             <div className="mt-6 flex items-center justify-between border-t border-paper-line pt-6">

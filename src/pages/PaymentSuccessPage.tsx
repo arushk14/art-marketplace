@@ -5,7 +5,7 @@ import { formatPrice } from '@/lib/format';
 import { cartStore } from '@/lib/cart';
 import { getCheckoutQueue, setCheckoutQueue, type QueuedCheckoutGroup } from '@/lib/checkoutQueue';
 import type { PurchaseWithDetails } from '@/lib/types';
-import { CheckCircle2, ArrowRight, Loader2 } from 'lucide-react';
+import { CheckCircle2, ArrowRight, Clock, Loader2 } from 'lucide-react';
 
 interface PaymentSuccessPageProps {
   purchaseId?: string;
@@ -24,8 +24,9 @@ export function PaymentSuccessPage({ purchaseId, sessionId }: PaymentSuccessPage
   useEffect(() => {
     let cancelled = false;
     let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
 
-    const poll = setInterval(async () => {
+    const poll = async () => {
       attempts++;
       const result = sessionId
         ? await fetchPurchasesBySessionId(sessionId)
@@ -39,7 +40,8 @@ export function PaymentSuccessPage({ purchaseId, sessionId }: PaymentSuccessPage
         if (attempts >= 10) {
           setNotFound(true);
           setLoading(false);
-          clearInterval(poll);
+        } else {
+          timer = setTimeout(poll, 2000);
         }
         return;
       }
@@ -47,20 +49,22 @@ export function PaymentSuccessPage({ purchaseId, sessionId }: PaymentSuccessPage
       setPurchases(result);
       const allPaid = result.every((p) => p.status === 'paid');
 
-      if (allPaid || attempts >= 10) {
+      if (!allPaid && attempts < 10) {
+        timer = setTimeout(poll, 2000);
+      } else {
         setLoading(false);
-        clearInterval(poll);
         if (allPaid && !clearedCartRef.current) {
           clearedCartRef.current = true;
           result.forEach((p) => cartStore.remove(p.artwork_id));
           setQueue(getCheckoutQueue());
         }
       }
-    }, 2000);
+    };
+    poll();
 
     return () => {
       cancelled = true;
-      clearInterval(poll);
+      clearTimeout(timer);
     };
   }, [purchaseId, sessionId]);
 
@@ -100,7 +104,7 @@ export function PaymentSuccessPage({ purchaseId, sessionId }: PaymentSuccessPage
         ) : isPaid ? (
           <CheckCircle2 className="h-10 w-10 text-sage-600" strokeWidth={1.25} />
         ) : (
-          <Loader2 className="h-10 w-10 text-ink-muted animate-spin" strokeWidth={1.25} />
+          <Clock className="h-10 w-10 text-ink-muted" strokeWidth={1.25} />
         )}
       </div>
 
@@ -120,8 +124,8 @@ export function PaymentSuccessPage({ purchaseId, sessionId }: PaymentSuccessPage
           : isPaid
             ? hasMoreToPay
               ? `That artist has been paid. You still have ${queue.length} more ${queue.length === 1 ? 'artist' : 'artists'} to pay for the rest of your cart.`
-              : 'Your payment has been confirmed. The artist will be notified to prepare your artwork for shipping.'
-            : "We've received your order and are waiting for payment confirmation. You'll receive an email once it's confirmed."}
+              : 'Your payment has been confirmed. The artist can now see your order and shipping address in their dashboard.'
+            : "We're still waiting for Stripe to confirm your payment. You can close this page: your orders will show the result."}
       </p>
 
       {purchases.length > 0 && isPaid && (

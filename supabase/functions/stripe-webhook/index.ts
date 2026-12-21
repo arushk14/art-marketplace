@@ -1,246 +1,173 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@^16";
+import { createClients, json } from "../_shared/http.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
-};
+// Every handler below is safe to run more than once for the same event. An
+// event is only recorded as processed after it succeeded; on any failure we
+// answer 500 and Stripe delivers it again.
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { status: 200, headers: corsHeaders });
-  }
+  if (req.method !== "POST") return json(405, { error: "Method not allowed" });
+
+  const signature = req.headers.get("stripe-signature");
+  if (!signature) return json(400, { error: "Missing stripe-signature header" });
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY")!;
-    const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET")!;
+    const { supabase, stripe } = createClients();
+    const event = await verifyEvent(stripe, await req.text(), signature);
+    if (!event) return json(400, { error: "Invalid signature" });
 
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-    const stripe = new Stripe(stripeSecretKey, { httpClient: Stripe.createFetchHttpClient() });
-    const cryptoProvider = Stripe.createSubtleCryptoProvider();
-
-    // Verify the webhook signature
-    const signature = req.headers.get("stripe-signature");
-    if (!signature) {
-      return new Response(JSON.stringify({ error: "Missing stripe-signature header" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const rawBody = await req.text();
-
-    let event: Stripe.Event;
-    try {
-      event = await stripe.webhooks.constructEventAsync(rawBody, signature, webhookSecret, undefined, cryptoProvider);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Signature verification failed";
-      return new Response(JSON.stringify({ error: `Webhook signature verification failed: ${message}` }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    // Idempotency — atomically insert the event ID. If a concurrent delivery
-    // already inserted it, the ON CONFLICT means no row is created and we
-    // can detect the duplicate via the returned data.
-    const { data: inserted, error: insertError } = await supabase
+    const { data: processed, error: lookupError } = await supabase
       .from("stripe_webhook_events")
-      .upsert(
-        {
-          stripe_event_id: event.id,
-          event_type: event.type,
-        },
-        { onConflict: "stripe_event_id", ignoreDuplicates: true }
-      )
-      .select("stripe_event_id");
+      .select("stripe_event_id")
+      .eq("stripe_event_id", event.id)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    if (processed) return json(200, { received: true, duplicate: true });
 
-    if (insertError) {
-      return new Response(JSON.stringify({ error: "Idempotency check failed" }), {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    await handleEvent(event, supabase, stripe);
 
-    // If no row was returned, the event was already processed by a concurrent delivery
-    if (!inserted || inserted.length === 0) {
-      return new Response(JSON.stringify({ received: true, duplicate: true }), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const { error: recordError } = await supabase
+      .from("stripe_webhook_events")
+      .upsert({ stripe_event_id: event.id, event_type: event.type }, { onConflict: "stripe_event_id", ignoreDuplicates: true });
+    if (recordError) throw recordError;
 
-    // Handle events.
-    //
-    // A single Checkout Session (and the PaymentIntent it creates) can now
-    // cover MULTIPLE purchase rows — one per artwork — when a buyer checks
-    // out several pieces from the same artist's cart in one payment. Every
-    // purchase row for a session/payment intent is looked up and updated
-    // together rather than assuming exactly one row per event.
-    switch (event.type) {
-      case "checkout.session.completed": {
-        const session = event.data.object as Stripe.Checkout.Session;
-
-        // Retrieve every pending purchase tied to this checkout session
-        // (works for both the single-item Buy Now flow and multi-item cart
-        // checkout — both set stripe_checkout_session_id right after the
-        // Stripe session is created, before the buyer can possibly pay).
-        const { data: purchases } = await supabase
-          .from("purchases")
-          .select("id, artwork_id, status")
-          .eq("stripe_checkout_session_id", session.id);
-
-        if (!purchases || purchases.length === 0) break;
-
-        const pending = purchases.filter((p) => p.status !== "paid");
-        if (pending.length === 0) break; // already processed (idempotency)
-
-        const paymentIntentId = session.payment_intent as string;
-
-        await supabase
-          .from("purchases")
-          .update({
-            status: "paid",
-            stripe_payment_intent_id: paymentIntentId,
-            paid_at: new Date().toISOString(),
-          })
-          .in("id", pending.map((p) => p.id));
-
-        // Mark every purchased artwork as sold — webhook is the source of truth
-        await supabase
-          .from("artworks")
-          .update({
-            status: "sold",
-            sold_at: new Date().toISOString(),
-          })
-          .in("id", pending.map((p) => p.artwork_id));
-
-        break;
-      }
-
-      case "checkout.session.expired": {
-        const session = event.data.object as Stripe.Checkout.Session;
-
-        const { data: purchases } = await supabase
-          .from("purchases")
-          .select("id, artwork_id, status")
-          .eq("stripe_checkout_session_id", session.id);
-
-        if (!purchases || purchases.length === 0) break;
-
-        const stillPending = purchases.filter((p) => p.status === "pending");
-        if (stillPending.length === 0) break; // nothing to revert (already paid or resolved)
-
-        await supabase
-          .from("purchases")
-          .update({ status: "cancelled" })
-          .in("id", stillPending.map((p) => p.id));
-
-        // Make the artworks available again
-        await supabase
-          .from("artworks")
-          .update({ status: "available" })
-          .in("id", stillPending.map((p) => p.artwork_id))
-          .eq("status", "pending"); // Only revert if still pending
-
-        break;
-      }
-
-      case "payment_intent.payment_failed": {
-        const paymentIntent = event.data.object as Stripe.PaymentIntent;
-
-        // A failed payment attempt doesn't necessarily carry our session id
-        // directly — look up the Checkout Session(s) associated with this
-        // payment intent so a declined card still frees up the artwork.
-        const sessions = await stripe.checkout.sessions.list({ payment_intent: paymentIntent.id, limit: 1 });
-        const session = sessions.data[0];
-        if (!session) break;
-
-        const { data: purchases } = await supabase
-          .from("purchases")
-          .select("id, artwork_id, status")
-          .eq("stripe_checkout_session_id", session.id);
-
-        if (!purchases || purchases.length === 0) break;
-
-        const stillPending = purchases.filter((p) => p.status === "pending");
-        if (stillPending.length === 0) break;
-
-        await supabase
-          .from("purchases")
-          .update({ status: "failed" })
-          .in("id", stillPending.map((p) => p.id));
-
-        await supabase
-          .from("artworks")
-          .update({ status: "available" })
-          .in("id", stillPending.map((p) => p.artwork_id))
-          .eq("status", "pending");
-
-        break;
-      }
-
-      case "account.updated": {
-        const account = event.data.object as Stripe.Account;
-
-        // Update the artist's Stripe status
-        await supabase
-          .from("artists")
-          .update({
-            stripe_onboarding_complete: account.details_submitted,
-            stripe_charges_enabled: account.charges_enabled,
-            stripe_payouts_enabled: account.payouts_enabled,
-          })
-          .eq("stripe_account_id", account.id);
-
-        break;
-      }
-
-      case "charge.refunded": {
-        const charge = event.data.object as Stripe.Charge;
-        const paymentIntentId = charge.payment_intent as string;
-
-        if (!paymentIntentId) break;
-
-        const { data: purchases } = await supabase
-          .from("purchases")
-          .select("id, artwork_id, status")
-          .eq("stripe_payment_intent_id", paymentIntentId);
-
-        if (!purchases || purchases.length === 0) break;
-
-        await supabase
-          .from("purchases")
-          .update({ status: "refunded" })
-          .in("id", purchases.map((p) => p.id));
-
-        // Make the artworks available again since they were sold
-        await supabase
-          .from("artworks")
-          .update({ status: "available", sold_at: null })
-          .in("id", purchases.map((p) => p.artwork_id));
-
-        break;
-      }
-
-      default:
-        // Unhandled event type — acknowledge receipt
-        break;
-    }
-
-    return new Response(JSON.stringify({ received: true }), {
-      status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json(200, { received: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    console.error("stripe-webhook failed:", message);
-    return new Response(JSON.stringify({ error: "Webhook processing failed" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    console.error("stripe-webhook failed:", err instanceof Error ? err.message : err);
+    return json(500, { error: "Webhook processing failed" });
   }
 });
+
+/**
+ * Events about connected accounts (account.updated) arrive through a separate
+ * Stripe endpoint with its own signing secret, hence the optional second one.
+ */
+async function verifyEvent(stripe: Stripe, body: string, signature: string): Promise<Stripe.Event | null> {
+  const secrets = [Deno.env.get("STRIPE_WEBHOOK_SECRET"), Deno.env.get("STRIPE_CONNECT_WEBHOOK_SECRET")].filter((s) => !!s);
+  if (secrets.length === 0) throw new Error("Missing environment variable: STRIPE_WEBHOOK_SECRET");
+
+  const cryptoProvider = Stripe.createSubtleCryptoProvider();
+  for (const secret of secrets) {
+    try {
+      return await stripe.webhooks.constructEventAsync(body, signature, secret!, undefined, cryptoProvider);
+    } catch {
+      // Try the next secret.
+    }
+  }
+  return null;
+}
+
+async function handleEvent(event: Stripe.Event, supabase: SupabaseClient, stripe: Stripe): Promise<void> {
+  switch (event.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded":
+      // Bank debits and similar complete the session first and pay later.
+      if (event.data.object.payment_status !== "unpaid") await fulfill(event.data.object, supabase, stripe);
+      break;
+
+    case "checkout.session.expired":
+      await release(event.data.object, "cancelled", supabase);
+      break;
+
+    // payment_intent.payment_failed is deliberately not handled: after a
+    // declined card the session stays open and the buyer can try another one.
+    case "checkout.session.async_payment_failed":
+      await release(event.data.object, "failed", supabase);
+      break;
+
+    case "charge.refunded":
+      await refund(event.data.object, supabase, stripe);
+      break;
+
+    case "account.updated": {
+      const account = event.data.object;
+      const { error } = await supabase
+        .from("artists")
+        .update({
+          stripe_onboarding_complete: account.details_submitted,
+          stripe_charges_enabled: account.charges_enabled,
+          stripe_payouts_enabled: account.payouts_enabled,
+        })
+        .eq("stripe_account_id", account.id);
+      if (error) throw error;
+      break;
+    }
+  }
+}
+
+/**
+ * Purchases are normally found by session id. The ids in the metadata cover a
+ * checkout that crashed between creating the session and saving its id.
+ */
+function purchaseIds(session: Stripe.Checkout.Session): string[] {
+  const metadata = session.metadata ?? {};
+  return Object.keys(metadata).filter((key) => /^purchase_\d+$/.test(key)).map((key) => metadata[key]);
+}
+
+async function release(session: Stripe.Checkout.Session, status: "cancelled" | "failed", supabase: SupabaseClient) {
+  const { error } = await supabase.rpc("release_checkout", {
+    p_session_id: session.id,
+    p_purchase_ids: purchaseIds(session),
+    p_status: status,
+  });
+  if (error) throw error;
+}
+
+async function fulfill(session: Stripe.Checkout.Session, supabase: SupabaseClient, stripe: Stripe) {
+  const paymentIntentId = idOf(session.payment_intent);
+  // Newer Stripe API versions moved the shipping details.
+  const { collected_information: collected } = session as { collected_information?: { shipping_details?: Stripe.Checkout.Session.ShippingDetails | null } | null };
+  const shipping = session.shipping_details ?? collected?.shipping_details;
+
+  const { data, error } = await supabase.rpc("fulfill_checkout", {
+    p_session_id: session.id,
+    p_payment_intent_id: paymentIntentId,
+    p_purchase_ids: purchaseIds(session),
+    p_shipping_name: shipping?.name ?? null,
+    p_shipping_address: shipping?.address ?? null,
+    p_buyer_email: session.customer_details?.email ?? null,
+  });
+  if (error) throw error;
+
+  // Reservations make this practically impossible, but if a paid artwork did go
+  // to someone else, the buyer gets their money back.
+  const conflicts = data as { purchase_id: string; amount_cents: number }[];
+  if (conflicts.length === 0) return;
+  if (!paymentIntentId) throw new Error(`Session ${session.id} has unfulfillable purchases but no payment to refund`);
+
+  console.error(`Refunding ${conflicts.length} unfulfillable purchase(s) from session ${session.id}`);
+  await stripe.refunds.create(
+    {
+      payment_intent: paymentIntentId,
+      amount: conflicts.reduce((sum, c) => sum + c.amount_cents, 0),
+      reverse_transfer: true,
+      refund_application_fee: true,
+    },
+    { idempotencyKey: `unfulfillable-${session.id}` },
+  );
+  const { error: refundError } = await supabase.rpc("refund_checkout", {
+    p_purchase_ids: conflicts.map((c) => c.purchase_id),
+  });
+  if (refundError) throw refundError;
+}
+
+async function refund(charge: Stripe.Charge, supabase: SupabaseClient, stripe: Stripe) {
+  // `refunded` is only true once the full amount is back with the buyer. After
+  // a partial refund the sale still stands.
+  const paymentIntentId = idOf(charge.payment_intent);
+  if (!charge.refunded || !paymentIntentId) return;
+
+  // Look the session up too, in case the refund arrives before the event that
+  // stores the payment intent on the purchase.
+  const sessions = await stripe.checkout.sessions.list({ payment_intent: paymentIntentId, limit: 1 });
+  const { error } = await supabase.rpc("refund_checkout", {
+    p_payment_intent_id: paymentIntentId,
+    p_session_id: sessions.data[0]?.id ?? null,
+  });
+  if (error) throw error;
+}
+
+function idOf(value: string | { id: string } | null): string | null {
+  return typeof value === "string" ? value : value?.id ?? null;
+}

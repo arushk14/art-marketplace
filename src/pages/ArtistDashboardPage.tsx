@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, navigate } from '@/lib/router';
+import { Link, loginPath, navigate } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import {
   fetchArtistByUserId,
@@ -9,7 +9,8 @@ import {
   startStripeConnect,
   getStripeConnectStatus,
 } from '@/lib/data';
-import { formatPrice } from '@/lib/format';
+import { formatPrice, priceLabel } from '@/lib/format';
+import { LoadError } from '@/components/ui/LoadError';
 import type { Artist, Artwork, PurchaseWithDetails, StripeConnectStatus } from '@/lib/types';
 import { Palette, Plus, Trash2, Pencil, BarChart3, DollarSign, TrendingUp, ArrowRight, Package, CreditCard, Check, AlertCircle, ExternalLink, Loader2, Wallet } from 'lucide-react';
 
@@ -19,6 +20,7 @@ export function ArtistDashboardPage() {
   const [artworks, setArtworks] = useState<Artwork[]>([]);
   const [purchases, setPurchases] = useState<PurchaseWithDetails[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<'overview' | 'inventory' | 'sales' | 'payouts'>('overview');
 
   const [stripeStatus, setStripeStatus] = useState<StripeConnectStatus | null>(null);
@@ -27,13 +29,13 @@ export function ArtistDashboardPage() {
 
   useEffect(() => {
     if (!loading && !user) {
-      navigate('/login');
+      navigate(loginPath(), { replace: true });
       return;
     }
     if (!user) return;
 
-    Promise.all([fetchArtistByUserId(user.id)])
-      .then(async ([a]) => {
+    fetchArtistByUserId(user.id)
+      .then(async (a) => {
         setArtist(a);
         if (a) {
           const [works, purchs] = await Promise.all([
@@ -45,14 +47,12 @@ export function ArtistDashboardPage() {
         }
         setDataLoading(false);
       })
-      .catch(() => setDataLoading(false));
+      .catch((err) => {
+        console.error('Dashboard load failed', err);
+        setFailed(true);
+        setDataLoading(false);
+      });
   }, [user, loading]);
-
-  useEffect(() => {
-    if (artist && tab === 'payouts') {
-      loadStripeStatus();
-    }
-  }, [artist, tab]);
 
   const loadStripeStatus = async () => {
     setStripeLoading(true);
@@ -62,9 +62,16 @@ export function ArtistDashboardPage() {
       setStripeError(error);
     } else if (status) {
       setStripeStatus(status);
+      // Clears the "Stripe not connected" banner right after onboarding.
+      setArtist((current) => current && { ...current, stripe_charges_enabled: status.charges_enabled });
     }
     setStripeLoading(false);
   };
+
+  const artistId = artist?.id;
+  useEffect(() => {
+    if (artistId && tab === 'payouts') loadStripeStatus();
+  }, [artistId, tab]);
 
   const handleConnect = async () => {
     setStripeLoading(true);
@@ -97,6 +104,7 @@ export function ArtistDashboardPage() {
   }
 
   if (!user) return null;
+  if (failed) return <LoadError message="We couldn't load your dashboard." />;
 
   if (!artist) {
     return (
@@ -121,14 +129,14 @@ export function ArtistDashboardPage() {
   const totalFees = paidPurchases.reduce((sum, p) => sum + p.marketplace_fee_cents, 0) / 100;
   const totalEarnings = paidPurchases.reduce((sum, p) => sum + p.artist_amount_cents, 0) / 100;
 
-  const handleDelete = async (artworkId: string) => {
+  const handleDelete = async (artwork: Artwork) => {
     if (!confirm('Delete this artwork? This cannot be undone.')) return;
-    const { error } = await deleteArtwork(artworkId);
+    const { error } = await deleteArtwork(artwork);
     if (error) {
       alert(error);
       return;
     }
-    setArtworks((prev) => prev.filter((a) => a.id !== artworkId));
+    setArtworks((prev) => prev.filter((a) => a.id !== artwork.id));
   };
 
   return (
@@ -175,7 +183,7 @@ export function ArtistDashboardPage() {
       )}
 
       {/* Tabs */}
-      <div className="mt-10 flex gap-1 border-b border-paper-line">
+      <div className="mt-10 flex gap-1 overflow-x-auto border-b border-paper-line">
         <TabButton active={tab === 'overview'} onClick={() => setTab('overview')} label="Overview" />
         <TabButton active={tab === 'inventory'} onClick={() => setTab('inventory')} label="Inventory" />
         <TabButton active={tab === 'sales'} onClick={() => setTab('sales')} label="Sales" />
@@ -193,9 +201,9 @@ export function ArtistDashboardPage() {
                     <img src={w.image_url} alt={w.title} className="h-12 w-10 rounded-lg object-cover" />
                     <div className="flex-1">
                       <span className="font-sans text-sm font-medium text-ink">{w.title}</span>
-                      <span className="block font-sans text-xs text-ink-faint">{w.status === 'sold' ? 'Sold' : formatPrice(Number(w.price))}</span>
+                      <span className="block font-sans text-xs text-ink-faint">{priceLabel(w)}</span>
                     </div>
-                    <Link to={`/artist/${artist.slug}/edit/${w.slug}`} className="rounded-full p-2 text-ink-muted transition-colors hover:bg-paper-deep hover:text-ink">
+                    <Link to={`/artist/${artist.slug}/edit/${w.slug}`} ariaLabel={`Edit ${w.title}`} className="rounded-full p-2 text-ink-muted transition-colors hover:bg-paper-deep hover:text-ink">
                       <Pencil className="h-4 w-4" strokeWidth={1.5} />
                     </Link>
                   </li>
@@ -253,7 +261,7 @@ export function ArtistDashboardPage() {
                   </div>
                   <div className="p-4">
                     <p className="font-serif text-base text-ink">{w.title}</p>
-                    <p className="mt-1 font-sans text-sm text-ink-muted">{formatPrice(Number(w.price))}</p>
+                    <p className="mt-1 font-sans text-sm text-ink-muted">{priceLabel(w)}</p>
                     <div className="mt-4 flex gap-2">
                       <Link to={`/artwork/${w.slug}`} className="flex-1 rounded-full border border-paper-line py-2 text-center font-sans text-xs font-medium text-ink-soft transition-colors hover:border-ink/20 hover:text-ink">
                         View
@@ -261,9 +269,11 @@ export function ArtistDashboardPage() {
                       <Link to={`/artist/${artist.slug}/edit/${w.slug}`} className="flex-1 rounded-full border border-paper-line py-2 text-center font-sans text-xs font-medium text-ink-soft transition-colors hover:border-ink/20 hover:text-ink">
                         Edit
                       </Link>
-                      <button onClick={() => handleDelete(w.id)} className="rounded-full border border-paper-line p-2 text-clay-500 transition-colors hover:border-clay-300 hover:bg-clay-50" aria-label="Delete">
-                        <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                      </button>
+                      {w.status === 'available' && (
+                        <button onClick={() => handleDelete(w)} className="rounded-full border border-paper-line p-2 text-clay-500 transition-colors hover:border-clay-300 hover:bg-clay-50" aria-label={`Delete ${w.title}`}>
+                          <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -287,6 +297,7 @@ export function ArtistDashboardPage() {
                       <span className="block font-sans text-xs text-ink-faint">
                         {new Date(p.paid_at || p.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                       </span>
+                      <ShipTo purchase={p} />
                     </div>
                     <div className="text-right">
                       <span className="block font-sans text-sm font-medium text-sage-600">{formatPrice(p.amount_cents / 100)}</span>
@@ -409,6 +420,25 @@ export function ArtistDashboardPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function ShipTo({ purchase }: { purchase: PurchaseWithDetails }) {
+  const { shipping_name, shipping_address: address, buyer_email } = purchase;
+  const lines = [
+    shipping_name,
+    address?.line1,
+    address?.line2,
+    [address?.city, address?.state, address?.postal_code].filter(Boolean).join(', '),
+    address?.country,
+  ].filter(Boolean);
+  if (lines.length === 0 && !buyer_email) return null;
+  return (
+    <address className="mt-2 font-sans text-xs not-italic leading-relaxed text-ink-muted">
+      <span className="font-medium text-ink-soft">Ship to</span>
+      {lines.map((line, i) => <span key={i} className="block">{line}</span>)}
+      {buyer_email && <a href={`mailto:${buyer_email}`} className="block text-clay-500 hover:text-clay-600">{buyer_email}</a>}
+    </address>
   );
 }
 

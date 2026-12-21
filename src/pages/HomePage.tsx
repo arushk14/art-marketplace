@@ -5,7 +5,8 @@ import { ArtistCard } from '@/components/ArtistCard';
 import { ArtworkGridSkeleton } from '@/components/ui/Skeleton';
 import { ArrowRight, Palette, Image as ImageIcon, Users } from 'lucide-react';
 import {
-  fetchFeaturedArtists,
+  fetchAllArtists,
+  fetchArtworks,
   fetchCuratedArtworks,
 } from '@/lib/data';
 import type { Artist, ArtworkWithArtist } from '@/lib/types';
@@ -13,17 +14,20 @@ import type { Artist, ArtworkWithArtist } from '@/lib/types';
 export function HomePage() {
   const [artists, setArtists] = useState<Artist[]>([]);
   const [artworks, setArtworks] = useState<ArtworkWithArtist[]>([]);
+  const [totals, setTotals] = useState({ artists: 0, artworks: 0 });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [a, w] = await Promise.all([
-        fetchFeaturedArtists(),
+      const [allArtists, w, available] = await Promise.all([
+        fetchAllArtists(),
         fetchCuratedArtworks(8),
+        fetchArtworks({ limit: 1 }), // only for the total
       ]);
       if (!active) return;
-      setArtists(a);
+      setArtists(allArtists.filter((a) => a.featured));
+      setTotals({ artists: allArtists.length, artworks: available.total });
       setArtworks(w);
       setLoading(false);
     })().catch((err) => {
@@ -63,8 +67,8 @@ export function HomePage() {
             </div>
 
             <div className="mt-14 flex gap-10 animate-fade-up-d4">
-              <Stat value={String(artists.length)} label="Independent artists" />
-              <Stat value={String(artworks.length)} label="Original works" />
+              <Stat value={String(totals.artists)} label="Independent artists" />
+              <Stat value={String(totals.artworks)} label="Original works" />
               <Stat value="4" label="Mediums" />
             </div>
           </div>

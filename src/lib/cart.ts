@@ -35,13 +35,14 @@ function subscribe(callback: () => void): () => void {
 }
 
 export const cartStore = {
-  getItems(): CartItem[] {
-    return read();
-  },
   add(item: CartItem) {
     const items = read();
     if (items.some((i) => i.artworkId === item.artworkId)) return;
     write([...items, item]);
+  },
+  /** Applies current catalog data; items for which `update` returns null are removed. */
+  refresh(update: (item: CartItem) => CartItem | null) {
+    write(read().map(update).filter((i): i is CartItem => i !== null));
   },
   remove(artworkId: string) {
     write(read().filter((i) => i.artworkId !== artworkId));
@@ -49,22 +50,18 @@ export const cartStore = {
   clear() {
     write([]);
   },
-  has(artworkId: string): boolean {
-    return read().some((i) => i.artworkId === artworkId);
-  },
-  count(): number {
-    return read().length;
-  },
-  subtotal(): number {
-    return read().reduce((sum, i) => sum + i.price, 0);
-  },
 };
 
 let cachedRaw: string | null = null;
 let cachedItems: CartItem[] = [];
 
 function getSnapshot(): CartItem[] {
-  const raw = localStorage.getItem(STORAGE_KEY);
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    // storage is blocked: behave like an empty cart
+  }
   if (raw === cachedRaw) return cachedItems;
   cachedRaw = raw;
   cachedItems = read();

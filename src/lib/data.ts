@@ -1,43 +1,39 @@
 import { supabase } from '@/lib/supabase';
-import type { Artist, ArtCategory, Artwork, ArtworkWithArtist, ArtworkImage, ReviewWithReviewer, Profile, OrderWithItems, WishlistItem, PurchaseWithDetails, StripeConnectStatus } from '@/lib/types';
+import type { Artist, ArtCategory, Artwork, ArtworkWithArtist, ArtworkImage, ReviewWithReviewer, Profile, OrderWithItems, WishlistItem, Purchase, PurchaseWithDetails, StripeConnectStatus } from '@/lib/types';
 
-export async function fetchFeaturedArtists(): Promise<Artist[]> {
-  const { data, error } = await supabase
-    .from('artists')
-    .select('*')
-    .eq('featured', true)
-    .order('created_at');
-  if (error) throw error;
-  return data as Artist[];
-}
+// `artists.*` is not readable: the Stripe columns are private.
+const ARTIST_COLUMNS =
+  'id, user_id, name, slug, tagline, bio, portrait_url, location, specialties, featured, website, instagram, twitter, stripe_charges_enabled, created_at';
+const ARTWORK_WITH_ARTIST = `*, artist:artists(${ARTIST_COLUMNS})`;
+const PURCHASE_WITH_DETAILS = `*, artwork:artworks(*), artist:artists(${ARTIST_COLUMNS})`;
 
 export async function fetchAllArtists(): Promise<Artist[]> {
   const { data, error } = await supabase
     .from('artists')
-    .select('*')
+    .select(ARTIST_COLUMNS)
     .order('name');
   if (error) throw error;
-  return data as Artist[];
+  return data as unknown as Artist[];
 }
 
 export async function fetchArtistBySlug(slug: string): Promise<Artist | null> {
   const { data, error } = await supabase
     .from('artists')
-    .select('*')
+    .select(ARTIST_COLUMNS)
     .eq('slug', slug)
     .maybeSingle();
   if (error) throw error;
-  return (data as Artist) ?? null;
+  return (data as unknown as Artist) ?? null;
 }
 
 export async function fetchArtistByUserId(userId: string): Promise<Artist | null> {
   const { data, error } = await supabase
     .from('artists')
-    .select('*')
+    .select(ARTIST_COLUMNS)
     .eq('user_id', userId)
     .maybeSingle();
   if (error) throw error;
-  return (data as Artist) ?? null;
+  return (data as unknown as Artist) ?? null;
 }
 
 export interface ArtworkFilters {
@@ -62,14 +58,15 @@ export async function fetchArtworks(filters: ArtworkFilters = {}): Promise<Artwo
 
   let query = supabase
     .from('artworks')
-    .select('*, artist:artists(*)', { count: 'exact' })
+    .select(ARTWORK_WITH_ARTIST, { count: 'exact' })
     .eq('status', 'available');
 
   if (filters.category) {
     query = query.eq('category', filters.category);
   }
   if (filters.search) {
-    query = query.ilike('title', `%${filters.search}%`);
+    // Treat %, _ and \ as ordinary characters rather than wildcards.
+    query = query.ilike('title', `%${filters.search.replace(/[%_\\]/g, '\\$&')}%`);
   }
 
   switch (filters.sort) {
@@ -86,7 +83,8 @@ export async function fetchArtworks(filters: ArtworkFilters = {}): Promise<Artwo
       query = query.order('created_at', { ascending: false });
   }
 
-  const { data, error, count } = await query.range(offset, offset + limit - 1);
+  // The id makes the order stable, so pages never repeat or skip a piece.
+  const { data, error, count } = await query.order('id').range(offset, offset + limit - 1);
   if (error) throw error;
   const total = count ?? 0;
   return {
@@ -99,7 +97,7 @@ export async function fetchArtworks(filters: ArtworkFilters = {}): Promise<Artwo
 export async function fetchCuratedArtworks(limit = 8): Promise<ArtworkWithArtist[]> {
   const { data, error } = await supabase
     .from('artworks')
-    .select('*, artist:artists(*)')
+    .select(ARTWORK_WITH_ARTIST)
     .eq('curated', true)
     .eq('status', 'available')
     .order('created_at', { ascending: false })
@@ -111,11 +109,18 @@ export async function fetchCuratedArtworks(limit = 8): Promise<ArtworkWithArtist
 export async function fetchArtworkBySlug(slug: string): Promise<ArtworkWithArtist | null> {
   const { data, error } = await supabase
     .from('artworks')
-    .select('*, artist:artists(*)')
+    .select(ARTWORK_WITH_ARTIST)
     .eq('slug', slug)
     .maybeSingle();
   if (error) throw error;
   return (data as unknown as ArtworkWithArtist) ?? null;
+}
+
+/** Artworks that no longer exist are missing from the result. */
+export async function fetchArtworksByIds(ids: string[]): Promise<ArtworkWithArtist[]> {
+  const { data, error } = await supabase.from('artworks').select(ARTWORK_WITH_ARTIST).in('id', ids);
+  if (error) throw error;
+  return data as unknown as ArtworkWithArtist[];
 }
 
 export async function fetchArtworksByArtist(artistId: string): Promise<Artwork[]> {
@@ -123,6 +128,7 @@ export async function fetchArtworksByArtist(artistId: string): Promise<Artwork[]
     .from('artworks')
     .select('*')
     .eq('artist_id', artistId)
+    .neq('status', 'archived')
     .order('featured', { ascending: false })
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -135,7 +141,7 @@ export async function fetchRelatedArtworks(
 ): Promise<ArtworkWithArtist[]> {
   const { data, error } = await supabase
     .from('artworks')
-    .select('*, artist:artists(*)')
+    .select(ARTWORK_WITH_ARTIST)
     .eq('artist_id', artwork.artist_id)
     .eq('status', 'available')
     .neq('id', artwork.id)
@@ -172,11 +178,6 @@ export async function addReview(artworkId: string, rating: number, comment: stri
   return { error: error?.message ?? null };
 }
 
-export async function deleteReview(reviewId: string): Promise<{ error: string | null }> {
-  const { error } = await supabase.from('reviews').delete().eq('id', reviewId);
-  return { error: error?.message ?? null };
-}
-
 export async function toggleWishlist(artworkId: string): Promise<{ wishlisted: boolean; error: string | null }> {
   const { data: existing } = await supabase
     .from('wishlist')
@@ -204,7 +205,7 @@ export async function isWishlisted(artworkId: string): Promise<boolean> {
 export async function fetchWishlist(): Promise<WishlistItem[]> {
   const { data, error } = await supabase
     .from('wishlist')
-    .select('artwork_id, user_id, created_at, artwork:artworks(*, artist:artists(*))')
+    .select(`artwork_id, user_id, created_at, artwork:artworks(${ARTWORK_WITH_ARTIST})`)
     .order('created_at', { ascending: false });
   if (error) throw error;
   return data as unknown as WishlistItem[];
@@ -247,7 +248,7 @@ export async function isFollowing(artistId: string): Promise<boolean> {
 export async function fetchFollowedArtists(userId: string): Promise<Artist[]> {
   const { data, error } = await supabase
     .from('follows')
-    .select('artist:artists(*)')
+    .select(`artist:artists(${ARTIST_COLUMNS})`)
     .eq('follower_id', userId)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -292,6 +293,16 @@ export async function uploadArtworkImage(file: File, userId: string): Promise<{ 
 
   const { data } = supabase.storage.from('artworks').getPublicUrl(fileName);
   return { url: data.publicUrl, error: null };
+}
+
+const PUBLIC_IMAGE_PATH = '/storage/v1/object/public/artworks/';
+
+/** Best effort: a leftover file is harmless, so failures are only logged. */
+async function removeStoredImages(urls: string[]): Promise<void> {
+  const paths = urls.filter((url) => url.includes(PUBLIC_IMAGE_PATH)).map((url) => url.split(PUBLIC_IMAGE_PATH)[1]);
+  if (paths.length === 0) return;
+  const { error } = await supabase.storage.from('artworks').remove(paths);
+  if (error) console.error('Failed to remove stored images', error);
 }
 
 function slugify(text: string): string {
@@ -349,7 +360,10 @@ export async function createArtwork(
       image_url: url,
       position: i,
     }));
-    await supabase.from('artwork_images').insert(imgs);
+    const { error: imagesError } = await supabase.from('artwork_images').insert(imgs);
+    if (imagesError) {
+      return { slug: data.slug, error: 'Your artwork was published, but the additional images could not be saved. Please add them again by editing the artwork.' };
+    }
   }
 
   return { slug: data.slug, error: null };
@@ -363,24 +377,65 @@ export async function updateArtwork(
     price: number;
     medium: string;
     category: ArtCategory;
-    year: number;
-    width_cm: number;
-    height_cm: number;
+    year: number | null;
+    width_cm: number | null;
+    height_cm: number | null;
     image_url: string;
     style: string;
     shipping_info: string;
     featured: boolean;
     curated: boolean;
-    status: string;
   }>,
+  additionalImages: string[],
 ): Promise<{ error: string | null }> {
-  const { error } = await supabase.from('artworks').update(input).eq('id', artworkId);
-  return { error: error?.message ?? null };
+  // Row-level security turns a forbidden update into "0 rows", not an error.
+  const { data, error } = await supabase.from('artworks').update(input).eq('id', artworkId).select('id');
+  if (error) return { error: error.message };
+  if (data.length === 0) return { error: 'You can only edit your own artwork.' };
+  return replaceArtworkImages(artworkId, additionalImages);
 }
 
-export async function deleteArtwork(artworkId: string): Promise<{ error: string | null }> {
-  const { error } = await supabase.from('artworks').delete().eq('id', artworkId);
-  return { error: error?.message ?? null };
+async function replaceArtworkImages(artworkId: string, urls: string[]): Promise<{ error: string | null }> {
+  const failed = { error: 'Your changes were saved, but the additional images could not be updated. Please try again.' };
+  const existing = await fetchArtworkImages(artworkId).catch(() => null);
+  if (!existing) return failed;
+  if (existing.map((i) => i.image_url).join('\n') === urls.join('\n')) return { error: null };
+
+  // Insert before deleting, so a failure in between never loses images.
+  if (urls.length > 0) {
+    const { error } = await supabase
+      .from('artwork_images')
+      .insert(urls.map((image_url, position) => ({ artwork_id: artworkId, image_url, position })));
+    if (error) return failed;
+  }
+  if (existing.length > 0) {
+    const { error } = await supabase.from('artwork_images').delete().in('id', existing.map((i) => i.id));
+    if (error) return failed;
+    await removeStoredImages(existing.map((i) => i.image_url).filter((url) => !urls.includes(url)));
+  }
+  return { error: null };
+}
+
+const FOREIGN_KEY_VIOLATION = '23503';
+
+export async function deleteArtwork(artwork: Artwork): Promise<{ error: string | null }> {
+  const images = await fetchArtworkImages(artwork.id).catch(() => []);
+  const { data, error } = await supabase.from('artworks').delete().eq('id', artwork.id).select('id');
+
+  if (error?.code === FOREIGN_KEY_VIOLATION) {
+    // A past checkout refers to it, so it has to stay on record. Hide it instead.
+    const { data: archived, error: archiveError } = await supabase
+      .from('artworks')
+      .update({ status: 'archived' })
+      .eq('id', artwork.id)
+      .select('id');
+    return { error: archiveError || archived.length === 0 ? 'Reserved or sold artwork cannot be deleted.' : null };
+  }
+  if (error) return { error: error.message };
+  if (data.length === 0) return { error: 'You can only delete your own artwork.' };
+
+  await removeStoredImages([artwork.image_url, ...images.map((i) => i.image_url)]);
+  return { error: null };
 }
 
 export async function createArtistProfile(
@@ -402,14 +457,14 @@ export async function createArtistProfile(
       website: input.website || null,
       instagram: input.instagram || null,
       twitter: input.twitter || null,
-      featured: false,
     })
     .select('slug')
     .single();
 
   if (error) return { slug: null, error: error.message };
 
-  await supabase.rpc('set_user_role', { target_user_id: userId, new_role: 'artist' });
+  const { error: roleError } = await supabase.rpc('set_user_role', { target_user_id: userId, new_role: 'artist' });
+  if (roleError) console.error('Failed to set artist role', roleError);
 
   return { slug: data.slug, error: null };
 }
@@ -418,8 +473,9 @@ export async function updateArtistProfile(
   artistId: string,
   input: Partial<{ name: string; tagline: string; bio: string; location: string; specialties: string[]; portrait_url: string; website: string; instagram: string; twitter: string }>,
 ): Promise<{ error: string | null }> {
-  const { error } = await supabase.from('artists').update(input).eq('id', artistId);
-  return { error: error?.message ?? null };
+  const { data, error } = await supabase.from('artists').update(input).eq('id', artistId).select('id');
+  if (error) return { error: error.message };
+  return { error: data.length === 0 ? 'You can only edit your own profile.' : null };
 }
 
 export async function fetchProfile(userId: string): Promise<Profile | null> {
@@ -431,13 +487,6 @@ export async function fetchProfile(userId: string): Promise<Profile | null> {
   if (error) throw error;
   return (data as Profile) ?? null;
 }
-
-export async function updateProfile(userId: string, input: Partial<{ display_name: string; avatar_url: string }>): Promise<{ error: string | null }> {
-  const { error } = await supabase.from('profiles').update(input).eq('id', userId);
-  return { error: error?.message ?? null };
-}
-
-export const CATEGORIES: ArtCategory[] = ['Painting', 'Watercolor', 'Photography', 'Sculpture'];
 
 // ============================================================
 // Stripe Connect — edge function calls
@@ -496,10 +545,27 @@ export async function startStripeCartCheckout(artworkIds: string[]): Promise<{ u
   return { url: (data as { url?: string }).url ?? null, error: null };
 }
 
+/** Frees artwork the buyer reserved by starting, but not finishing, a checkout. */
+export async function cancelStripeCheckout(artworkId: string): Promise<{ error: string | null }> {
+  const { error } = await callEdgeFunction('stripe-cancel-checkout', { artworkId });
+  return { error };
+}
+
+/** The user's own purchases of one artwork, e.g. to see if they may review it. */
+export async function fetchOwnPurchaseStatuses(artworkId: string, userId: string): Promise<Purchase['status'][]> {
+  const { data, error } = await supabase
+    .from('purchases')
+    .select('status')
+    .eq('artwork_id', artworkId)
+    .eq('buyer_id', userId);
+  if (error) throw error;
+  return data.map((p) => p.status);
+}
+
 export async function fetchPurchase(purchaseId: string): Promise<PurchaseWithDetails | null> {
   const { data, error } = await supabase
     .from('purchases')
-    .select('*, artwork:artworks(*), artist:artists(*)')
+    .select(PURCHASE_WITH_DETAILS)
     .eq('id', purchaseId)
     .maybeSingle();
   if (error) return null;
@@ -509,7 +575,7 @@ export async function fetchPurchase(purchaseId: string): Promise<PurchaseWithDet
 export async function fetchPurchasesBySessionId(sessionId: string): Promise<PurchaseWithDetails[]> {
   const { data, error } = await supabase
     .from('purchases')
-    .select('*, artwork:artworks(*), artist:artists(*)')
+    .select(PURCHASE_WITH_DETAILS)
     .eq('stripe_checkout_session_id', sessionId)
     .order('created_at', { ascending: true });
   if (error) return [];
@@ -520,19 +586,19 @@ export async function fetchBuyerPurchases(buyerId: string): Promise<PurchaseWith
   // RLS also exposes purchases where the user is the seller, so scope to buyer.
   const { data, error } = await supabase
     .from('purchases')
-    .select('*, artwork:artworks(*), artist:artists(*)')
+    .select(PURCHASE_WITH_DETAILS)
     .eq('buyer_id', buyerId)
     .order('created_at', { ascending: false });
-  if (error) return [];
+  if (error) throw error;
   return data as unknown as PurchaseWithDetails[];
 }
 
 export async function fetchArtistPurchases(artistId: string): Promise<PurchaseWithDetails[]> {
   const { data, error } = await supabase
     .from('purchases')
-    .select('*, artwork:artworks(*), artist:artists(*)')
+    .select(PURCHASE_WITH_DETAILS)
     .eq('seller_id', artistId)
     .order('created_at', { ascending: false });
-  if (error) return [];
+  if (error) throw error;
   return data as unknown as PurchaseWithDetails[];
 }

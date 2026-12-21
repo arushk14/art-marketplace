@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Link } from '@/lib/router';
+import { Link, loginPath } from '@/lib/router';
 import { useCart } from '@/lib/cart';
+import { useCartRefresh } from '@/lib/useCartRefresh';
 import { formatPrice } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import { startStripeCartCheckout } from '@/lib/data';
@@ -35,18 +36,23 @@ function groupByArtist(items: CartItem[]): ArtistGroup[] {
 
 export function CheckoutPage() {
   const items = useCart();
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  const { removed, refresh } = useCartRefresh();
   const groups = useMemo(() => groupByArtist(items), [items]);
   const subtotal = items.reduce((sum, i) => sum + i.price, 0);
 
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
+  if (loading) {
+    return <div className="container-content py-16"><div className="shimmer h-12 w-64 rounded" /></div>;
+  }
+
   if (!user) {
     return (
       <div className="container-content flex flex-col items-center justify-center gap-5 py-32 text-center">
         <p className="font-serif text-3xl text-ink">Please sign in to checkout</p>
-        <Link to="/login" className="btn-accent">
+        <Link to={loginPath()} className="btn-accent">
           Sign in
           <ArrowRight className="h-4 w-4" strokeWidth={2} />
         </Link>
@@ -58,6 +64,7 @@ export function CheckoutPage() {
     return (
       <div className="container-content flex flex-col items-center justify-center gap-5 py-32 text-center">
         <p className="font-serif text-3xl text-ink">Your cart is empty</p>
+        {removed.length > 0 && <p className="font-sans text-sm text-ink-muted">No longer available: {removed.join(', ')}</p>}
         <Link to="/shop" className="btn-outline">
           <ArrowLeft className="h-4 w-4" strokeWidth={2} />
           Browse the collection
@@ -75,6 +82,7 @@ export function CheckoutPage() {
     if (error) {
       setCheckoutError(error);
       setSubmitting(false);
+      refresh();
       return;
     }
     if (!url) {
@@ -100,6 +108,12 @@ export function CheckoutPage() {
       <h1 className="font-serif text-5xl font-light tracking-tightish text-ink animate-fade-up">
         Checkout
       </h1>
+
+      {removed.length > 0 && (
+        <p role="status" className="mt-6 rounded-lg bg-amber-50 px-4 py-3 font-sans text-sm text-amber-800">
+          No longer available and removed from your cart: {removed.join(', ')}
+        </p>
+      )}
 
       <div className="mt-12 grid gap-12 lg:grid-cols-[1.4fr_1fr]">
         {/* Grouped items */}

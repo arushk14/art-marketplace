@@ -1,12 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArtworkCard } from '@/components/ArtworkCard';
 import { ArtworkGridSkeleton } from '@/components/ui/Skeleton';
 import { Search, SlidersHorizontal, Check, Image as ImageIcon } from 'lucide-react';
-import {
-  fetchArtworks,
-  CATEGORIES,
-} from '@/lib/data';
-import type { ArtCategory, ArtworkWithArtist } from '@/lib/types';
+import { fetchArtworks } from '@/lib/data';
+import { CATEGORIES, type ArtCategory, type ArtworkWithArtist } from '@/lib/types';
 
 type SortOption = 'newest' | 'price-asc' | 'price-desc' | 'title';
 
@@ -19,7 +16,7 @@ const SORT_LABELS: Record<SortOption, string> = {
 
 const PAGE_SIZE = 24;
 
-export function ShopPage() {
+export function ShopPage({ initialCategory }: { initialCategory?: ArtCategory }) {
   const [artworks, setArtworks] = useState<ArtworkWithArtist[]>([]);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -27,15 +24,22 @@ export function ShopPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [category, setCategory] = useState<ArtCategory | null>(null);
+  const [category, setCategory] = useState<ArtCategory | null>(initialCategory ?? null);
   const [sort, setSort] = useState<SortOption>('newest');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [sortOpen, setSortOpen] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
+  /** Identifies the current filters, to discard results that arrive after they changed. */
+  const querySeq = useRef(0);
 
   useEffect(() => {
     let active = true;
+    querySeq.current++;
     setLoading(true);
+    setLoadingMore(false);
+    setLoadMoreFailed(false);
     fetchArtworks({ category, sort, search, offset: 0, limit: PAGE_SIZE })
       .then((page) => {
         if (!active) return;
@@ -54,20 +58,26 @@ export function ShopPage() {
     return () => {
       active = false;
     };
-  }, [category, sort, search]);
+  }, [category, sort, search, attempt]);
 
   const handleLoadMore = () => {
+    const seq = querySeq.current;
     setLoadingMore(true);
+    setLoadMoreFailed(false);
     fetchArtworks({ category, sort, search, offset: artworks.length, limit: PAGE_SIZE })
       .then((page) => {
+        if (seq !== querySeq.current) return;
         setArtworks((prev) => [...prev, ...page.items]);
         setTotal(page.total);
         setHasMore(page.hasMore);
+        setLoadingMore(false);
       })
       .catch((err) => {
         console.error('Failed to load more artworks', err);
-      })
-      .finally(() => setLoadingMore(false));
+        if (seq !== querySeq.current) return;
+        setLoadMoreFailed(true);
+        setLoadingMore(false);
+      });
   };
 
   // Debounce search input
@@ -171,7 +181,7 @@ export function ShopPage() {
       {error ? (
         <div className="flex flex-col items-center justify-center gap-4 py-24 text-center">
           <p className="font-serif text-xl text-ink">{error}</p>
-          <button onClick={() => setSort('newest')} className="btn-outline">
+          <button onClick={() => setAttempt((n) => n + 1)} className="btn-outline">
             Retry
           </button>
         </div>
@@ -205,7 +215,8 @@ export function ShopPage() {
             ))}
           </div>
           {hasMore && (
-            <div className="mt-12 flex justify-center">
+            <div className="mt-12 flex flex-col items-center gap-3">
+              {loadMoreFailed && <p className="font-sans text-sm text-clay-600">We couldn't load more pieces. Please try again.</p>}
               <button onClick={handleLoadMore} disabled={loadingMore} className="btn-outline">
                 {loadingMore ? (
                   <span className="h-4 w-4 animate-spin rounded-full border-2 border-ink/20 border-t-ink" />

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, navigate } from '@/lib/router';
+import { Link, loginPath, navigate } from '@/lib/router';
 import { ArtworkCard } from '@/components/ArtworkCard';
 import {
   fetchArtworkBySlug,
@@ -9,13 +9,14 @@ import {
   toggleWishlist,
   isWishlisted,
   addReview,
+  fetchOwnPurchaseStatuses,
 } from '@/lib/data';
-import { formatPrice, formatDimensions } from '@/lib/format';
+import { formatDimensions, priceLabel } from '@/lib/format';
 import { cartStore, useCart } from '@/lib/cart';
 import { useAuth } from '@/lib/auth';
 import { startStripeCheckout } from '@/lib/data';
 import { clearCheckoutQueue } from '@/lib/checkoutQueue';
-import type { ArtworkWithArtist, ArtworkImage, ReviewWithReviewer } from '@/lib/types';
+import type { ArtworkWithArtist, ArtworkImage, Purchase, ReviewWithReviewer } from '@/lib/types';
 import { ArrowLeft, Check, ShoppingBag, Truck, ShieldCheck, Palette, Heart, Star, X, ZoomIn, CreditCard, Loader2 } from 'lucide-react';
 
 interface ArtworkDetailPageProps {
@@ -41,6 +42,7 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [buying, setBuying] = useState(false);
   const [buyError, setBuyError] = useState<string | null>(null);
+  const [ownPurchases, setOwnPurchases] = useState<Purchase['status'][]>([]);
 
   const cartItems = useCart();
 
@@ -50,6 +52,13 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
     setError(false);
     setAdded(false);
     setActiveImage(0);
+    setImages([]);
+    setRelated([]);
+    setReviews([]);
+    setWishlisted(false);
+    setOwnPurchases([]);
+    setBuyError(null);
+    setReviewError(null);
     fetchArtworkBySlug(slug)
       .then((data) => {
         if (!active) return;
@@ -76,6 +85,9 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
             isWishlisted(data.id)
               .then((w) => { if (active) setWishlisted(w); })
               .catch(() => {});
+            fetchOwnPurchaseStatuses(data.id, user.id)
+              .then((statuses) => { if (active) setOwnPurchases(statuses); })
+              .catch((err) => console.error('Failed to load own purchases', err));
           }
         }
       })
@@ -90,6 +102,13 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
       setAdded(cartItems.some((i) => i.artworkId === artwork.id));
     }
   }, [cartItems, artwork]);
+
+  useEffect(() => {
+    if (!zoomOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setZoomOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomOpen]);
 
   if (loading) {
     return (
@@ -124,8 +143,12 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
   }
 
   const sold = artwork.status === 'sold';
-  const pending = artwork.status === 'pending';
-  const unavailable = sold || pending;
+  // The buyer's own unfinished checkout doesn't lock them out: starting again replaces it.
+  const resuming = artwork.status === 'pending' && ownPurchases.includes('pending');
+  const pending = artwork.status === 'pending' && !resuming;
+  const unavailable = artwork.status !== 'available' && !resuming;
+  const isOwn = !!user && artwork.artist.user_id === user.id;
+  const canReview = ownPurchases.includes('paid') && !reviews.some((r) => r.user_id === user?.id);
   const inCart = added;
   const dims = formatDimensions(artwork.width_cm, artwork.height_cm);
   const allImages = [artwork.image_url, ...images.map((img) => img.image_url)];
@@ -150,7 +173,7 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
 
   const handleBuyNow = async () => {
     if (unavailable || !user) {
-      if (!user) { navigate('/login'); return; }
+      if (!user) navigate(loginPath());
       return;
     }
     setBuying(true);
@@ -171,7 +194,7 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
   };
 
   const handleWishlist = async () => {
-    if (!user) { navigate('/login'); return; }
+    if (!user) { navigate(loginPath()); return; }
     const { wishlisted: w, error } = await toggleWishlist(artwork.id);
     if (error) return;
     setWishlisted(w);
@@ -179,19 +202,17 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) { navigate('/login'); return; }
+    if (!user) { navigate(loginPath()); return; }
     setReviewSubmitting(true);
     setReviewError(null);
     const { error } = await addReview(artwork.id, reviewRating, reviewComment);
+    setReviewSubmitting(false);
     if (error) {
       setReviewError(error);
-      setReviewSubmitting(false);
       return;
     }
     setReviewComment('');
-    const revs = await fetchReviews(artwork.id);
-    setReviews(revs);
-    setReviewSubmitting(false);
+    fetchReviews(artwork.id).then(setReviews).catch((err) => console.error('Failed to reload reviews', err));
   };
 
   return (
@@ -208,8 +229,10 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
       <div className="grid gap-10 lg:grid-cols-2 lg:gap-16">
         {/* Images */}
         <div className="lg:sticky lg:top-28 lg:self-start">
-          <div
-            className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl bg-paper-deep shadow-sm animate-scale-in cursor-zoom-in"
+          <button
+            type="button"
+            aria-label="Zoom image"
+            className="relative block aspect-[4/5] w-full overflow-hidden rounded-2xl bg-paper-deep shadow-sm animate-scale-in cursor-zoom-in"
             onClick={() => setZoomOpen(true)}
           >
             <img src={currentImage} alt={artwork.title} className="h-full w-full object-cover" />
@@ -218,10 +241,10 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
             </div>
             {unavailable && (
               <div className="absolute inset-0 flex items-center justify-center bg-ink/55 backdrop-blur-[2px]">
-                <span className="label-eyebrow rounded-full bg-paper px-6 py-2.5 text-ink">{sold ? 'Sold' : 'Sale pending'}</span>
+                <span className="label-eyebrow rounded-full bg-paper px-6 py-2.5 text-ink">{sold ? 'Sold' : pending ? 'Sale pending' : 'Unavailable'}</span>
               </div>
             )}
-          </div>
+          </button>
 
           {/* Thumbnails */}
           {allImages.length > 1 && (
@@ -263,7 +286,7 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
           </h1>
 
           <div className="mt-4 flex items-center gap-3">
-            <p className="font-serif text-3xl font-light text-ink">{formatPrice(Number(artwork.price))}</p>
+            <p className="font-serif text-3xl font-light text-ink">{priceLabel(artwork)}</p>
             {reviews.length > 0 && (
               <span className="flex items-center gap-1.5 rounded-full bg-paper-deep px-3 py-1 font-sans text-xs text-ink-muted">
                 <Star className="h-3.5 w-3.5 fill-clay-400 text-clay-400" strokeWidth={0} />
@@ -283,7 +306,7 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
             <Spec label="Year" value={artwork.year?.toString()} />
             <Spec label="Dimensions" value={dims} />
             <Spec label="Style" value={artwork.style} />
-            <Spec label="Availability" value={sold ? 'Sold' : pending ? 'Sale pending' : 'Available'} />
+            <Spec label="Availability" value={sold ? 'Sold' : pending ? 'Sale pending' : unavailable ? 'Unavailable' : 'Available'} />
           </dl>
 
           {artwork.shipping_info && (
@@ -295,12 +318,15 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
 
           {/* Action */}
           <div className="mt-8 space-y-3">
-            {unavailable ? (
+            {isOwn ? (
+              <Link to="/artist-dashboard" className="btn-outline w-full">This is your listing — manage it in your dashboard</Link>
+            ) : unavailable ? (
               <button disabled className="btn-outline w-full cursor-not-allowed opacity-60">
-                {sold ? 'This piece has been sold' : 'Sale pending — check back soon'}
+                {sold ? 'This piece has been sold' : pending ? 'Sale pending — check back soon' : 'No longer available'}
               </button>
             ) : (
               <>
+                {resuming && <p className="font-sans text-sm text-ink-muted">You started buying this piece but haven't paid yet. It's reserved for you for a short time.</p>}
                 <button onClick={handleBuyNow} disabled={buying} className="btn-accent w-full">
                   {buying ? (
                     <>
@@ -310,7 +336,7 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
                   ) : (
                     <>
                       <CreditCard className="h-5 w-5" strokeWidth={1.5} />
-                      Buy Now · {formatPrice(Number(artwork.price))}
+                      {resuming ? 'Continue to payment' : 'Buy Now'} · {priceLabel(artwork)}
                     </>
                   )}
                 </button>
@@ -369,7 +395,7 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
         </div>
 
         {/* Review form */}
-        {user ? (
+        {canReview ? (
           <form onSubmit={handleReviewSubmit} className="mt-6 max-w-2xl rounded-2xl border border-paper-line bg-white p-6">
             <p className="font-serif text-lg text-ink">Leave a review</p>
             <div className="mt-4 flex gap-1">
@@ -379,7 +405,8 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
                   type="button"
                   onClick={() => setReviewRating(n)}
                   className="p-1"
-                  aria-label={`${n} stars`}
+                  aria-label={`${n} ${n === 1 ? 'star' : 'stars'}`}
+                  aria-pressed={n === reviewRating}
                 >
                   <Star
                     className={`h-6 w-6 transition-colors ${n <= reviewRating ? 'fill-clay-400 text-clay-400' : 'text-ink-faint'}`}
@@ -392,6 +419,8 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
               value={reviewComment}
               onChange={(e) => setReviewComment(e.target.value)}
               rows={3}
+              maxLength={2000}
+              aria-label="Your review"
               className="field mt-4 resize-none"
               placeholder="Share your thoughts on this piece…"
             />
@@ -402,10 +431,8 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
               ) : 'Submit review'}
             </button>
           </form>
-        ) : (
-          <p className="mt-4 font-sans text-sm text-ink-muted">
-            <Link to="/login" className="font-medium text-clay-500 hover:text-clay-600">Sign in</Link> to leave a review.
-          </p>
+        ) : reviews.length === 0 && (
+          <p className="mt-4 font-sans text-sm text-ink-muted">No reviews yet. Collectors can review a piece after buying it.</p>
         )}
 
         {/* Review list */}
@@ -451,7 +478,9 @@ export function ArtworkDetailPage({ slug, onOpenCart }: ArtworkDetailPageProps) 
       {/* Zoom modal */}
       {zoomOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/90 backdrop-blur-sm animate-fade-up"
+          role="dialog"
+          aria-label={artwork.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/90 backdrop-blur-sm animate-fade-in"
           onClick={() => setZoomOpen(false)}
         >
           <button className="absolute right-5 top-5 rounded-full bg-white/10 p-2.5 text-white transition-colors hover:bg-white/20" aria-label="Close">

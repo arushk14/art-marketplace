@@ -101,8 +101,62 @@ Run the available project checks:
 ```bash
 npm run typecheck
 npm run lint
+npm test
 npm run build
 ```
+
+`npm test` starts a temporary Postgres, applies the real migrations, and runs
+the real Edge Functions against a fake Stripe. It needs no accounts or keys.
+
+## Deploy
+
+Deploy in this order. The new site works with the old database, but the old
+site can't read artists once the new migrations are applied.
+
+1. **Website**: `npm run build`, then serve `dist/`. On Vercel, set
+   `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+2. **Database**: `supabase db push`. Read the comments at the top of the
+   `20261220…` migrations first. `…0300` fails if duplicate records exist and
+   lists queries to check. `…0400` changes existing data.
+3. **Edge Functions**: `supabase functions deploy`, straight after the database.
+
+### Edge Function secrets
+
+Set these with `supabase secrets set`. Never put them in a `VITE_` variable:
+those are published with the website.
+
+| Name | Purpose |
+| --- | --- |
+| `STRIPE_SECRET_KEY` | Stripe API key |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret of the webhook for your own account |
+| `STRIPE_CONNECT_WEBHOOK_SECRET` | Signing secret of the webhook for connected accounts |
+| `SITE_URL` | Optional. Where to return after Stripe if a request has no `Origin` |
+
+Supabase provides `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` itself.
+
+### Stripe webhooks
+
+Both endpoints point to `https://<project-ref>.supabase.co/functions/v1/stripe-webhook`.
+
+- **Your account**: `checkout.session.completed`,
+  `checkout.session.async_payment_succeeded`,
+  `checkout.session.async_payment_failed`, `checkout.session.expired`,
+  `charge.refunded`
+- **Connected accounts**: `account.updated`
+
+### Supabase Auth
+
+Under Authentication > URL Configuration, set the Site URL to the website's
+address and add it to the redirect URLs. Password reset links depend on this.
+
+## Good to know
+
+- `artworks.price` is cleared when a piece sells, so the public can't see what
+  it sold for. The amount stays on `purchases`, which only the buyer and the
+  artist can read. A full refund puts the price back.
+- When refunding in Stripe, also reverse the transfer and refund the
+  application fee. Otherwise the refund comes out of the marketplace's balance
+  while the artist keeps the money. A partial refund leaves the sale in place.
 
 ## Security Considerations
 

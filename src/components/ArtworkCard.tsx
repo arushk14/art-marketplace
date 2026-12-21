@@ -1,5 +1,5 @@
 import { Link } from '@/components/ui/Link';
-import { formatPrice } from '@/lib/format';
+import { priceLabel } from '@/lib/format';
 import type { ArtworkWithArtist } from '@/lib/types';
 
 interface ArtworkCardProps {
@@ -9,8 +9,7 @@ interface ArtworkCardProps {
 
 export function ArtworkCard({ artwork, priority = false }: ArtworkCardProps) {
   const sold = artwork.status === 'sold';
-  const pending = artwork.status === 'pending';
-  const unavailable = sold || pending;
+  const unavailable = artwork.status !== 'available';
 
   return (
     <Link to={`/artwork/${artwork.slug}`} className="group block">
@@ -24,7 +23,7 @@ export function ArtworkCard({ artwork, priority = false }: ArtworkCardProps) {
         {unavailable && (
           <div className="absolute inset-0 flex items-center justify-center bg-ink/55 backdrop-blur-[2px]">
             <span className="label-eyebrow rounded-full bg-paper px-5 py-2 text-ink">
-              {sold ? 'Sold' : 'Sale pending'}
+              {sold ? 'Sold' : artwork.status === 'pending' ? 'Sale pending' : 'Unavailable'}
             </span>
           </div>
         )}
@@ -40,7 +39,7 @@ export function ArtworkCard({ artwork, priority = false }: ArtworkCardProps) {
           {artwork.artist.name}
         </p>
         <p className="mt-2 font-sans text-sm font-medium text-ink">
-          {formatPrice(artwork.price)}
+          {priceLabel(artwork)}
         </p>
       </div>
     </Link>

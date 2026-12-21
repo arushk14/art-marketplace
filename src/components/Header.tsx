@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, navigate, useRoute } from '@/lib/router';
 import { useCartCount } from '@/lib/cart';
 import { useAuth } from '@/lib/auth';
@@ -16,10 +16,11 @@ const NAV_LINKS = [
 export function Header({ onOpenCart }: HeaderProps) {
   const route = useRoute();
   const count = useCartCount();
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, isArtist, signOut } = useAuth();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -33,15 +34,31 @@ export function Header({ onOpenCart }: HeaderProps) {
     setUserMenuOpen(false);
   }, [route]);
 
-  const isActive = (to: string) =>
-    route.name === 'shop' && to === '/shop';
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!userMenuRef.current?.contains(e.target as Node)) setUserMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setUserMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [userMenuOpen]);
 
-  const handleSignOut = async () => {
-    await signOut();
+  const isActive = (to: string) => `/${route.name}` === to;
+
+  const handleSignOut = () => {
+    // Leave first: account pages send signed-out visitors to the login page.
     navigate('/');
+    signOut();
   };
 
-  const dashboardLink = profile?.role === 'artist' ? '/artist-dashboard' : '/dashboard';
+  const dashboardLink = isArtist ? '/artist-dashboard' : '/dashboard';
 
   return (
     <header
@@ -93,11 +110,12 @@ export function Header({ onOpenCart }: HeaderProps) {
           </button>
 
           {user ? (
-            <div className="relative hidden md:block">
+            <div ref={userMenuRef} className="relative hidden md:block">
               <button
                 onClick={() => setUserMenuOpen((v) => !v)}
                 className="flex items-center gap-2 rounded-full p-1.5 text-ink transition-colors hover:bg-paper-deep"
                 aria-label="Account menu"
+                aria-expanded={userMenuOpen}
               >
                 {profile?.avatar_url ? (
                   <img src={profile.avatar_url} alt="" className="h-7 w-7 rounded-full object-cover" />
@@ -119,7 +137,7 @@ export function Header({ onOpenCart }: HeaderProps) {
                     <LayoutDashboard className="h-4 w-4" strokeWidth={1.5} />
                     Dashboard
                   </Link>
-                  {profile?.role === 'artist' && (
+                  {isArtist && (
                     <Link to="/artist-upload" className="flex items-center gap-2.5 px-4 py-2.5 font-sans text-sm text-ink-soft transition-colors hover:bg-paper-deep hover:text-ink">
                       <Palette className="h-4 w-4" strokeWidth={1.5} />
                       Upload artwork
@@ -134,7 +152,7 @@ export function Header({ onOpenCart }: HeaderProps) {
               )}
             </div>
           ) : (
-            <Link to="/login" className="hidden rounded-full p-2.5 text-ink transition-colors hover:bg-paper-deep md:block">
+            <Link to="/login" ariaLabel="Sign in" className="hidden rounded-full p-2.5 text-ink transition-colors hover:bg-paper-deep md:block">
               <User className="h-5 w-5" strokeWidth={1.5} />
             </Link>
           )}
@@ -174,7 +192,7 @@ export function Header({ onOpenCart }: HeaderProps) {
                   <LayoutDashboard className="h-4 w-4" strokeWidth={1.5} />
                   Dashboard
                 </Link>
-                {profile?.role === 'artist' && (
+                {isArtist && (
                   <Link to="/artist-upload" className="flex items-center gap-2.5 py-3 font-sans text-base text-ink-soft">
                     <Palette className="h-4 w-4" strokeWidth={1.5} />
                     Upload artwork

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link, navigate } from '@/lib/router';
+import { Link, loginPath, navigate } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { fetchArtistByUserId, createArtistProfile, updateArtistProfile, uploadArtworkImage } from '@/lib/data';
+import { Field } from '@/components/ui/Field';
+import { LoadError } from '@/components/ui/LoadError';
 import type { Artist } from '@/lib/types';
 import { ArrowLeft, Upload, Check } from 'lucide-react';
 
@@ -9,6 +11,7 @@ export function ArtistProfileEditPage() {
   const { user, loading, refreshProfile } = useAuth();
   const [existing, setExisting] = useState<Artist | null>(null);
   const [checking, setChecking] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploadingPortrait, setUploadingPortrait] = useState(false);
@@ -27,7 +30,7 @@ export function ArtistProfileEditPage() {
 
   useEffect(() => {
     if (!loading && !user) {
-      navigate('/login');
+      navigate(loginPath(), { replace: true });
       return;
     }
     if (!user) return;
@@ -49,6 +52,7 @@ export function ArtistProfileEditPage() {
           });
         }
       })
+      .catch((err) => { console.error('Failed to load artist profile', err); setFailed(true); })
       .finally(() => setChecking(false));
   }, [user, loading]);
 
@@ -57,6 +61,7 @@ export function ArtistProfileEditPage() {
   }
 
   if (!user) return null;
+  if (failed) return <LoadError message="We couldn't load your profile." />;
 
   const update = (field: keyof typeof form, value: string) => {
     setForm((f) => ({ ...f, [field]: value }));
@@ -64,7 +69,9 @@ export function ArtistProfileEditPage() {
 
   const handlePortraitUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = ''; // allow choosing the same file again
     if (!file || !user) return;
+    setError(null);
     setUploadingPortrait(true);
     const { url, error } = await uploadArtworkImage(file, user.id);
     setUploadingPortrait(false);
@@ -129,7 +136,7 @@ export function ArtistProfileEditPage() {
       <form onSubmit={handleSubmit} className="mt-10 max-w-2xl space-y-6 animate-fade-up-d1">
         {/* Portrait */}
         <div>
-          <label className="label-eyebrow block">Profile picture</label>
+          <p className="label-eyebrow">Profile picture</p>
           <div className="mt-2 flex items-center gap-4">
             {form.portrait_url && (
               <img src={form.portrait_url} alt="Portrait" className="h-20 w-20 rounded-full object-cover" />
@@ -137,16 +144,17 @@ export function ArtistProfileEditPage() {
             <label className="btn-outline cursor-pointer">
               <Upload className="h-4 w-4" strokeWidth={1.5} />
               {uploadingPortrait ? 'Uploading…' : 'Upload photo'}
-              <input type="file" accept="image/*" onChange={handlePortraitUpload} className="hidden" />
+              <input type="file" accept="image/*" onChange={handlePortraitUpload} className="sr-only" />
             </label>
           </div>
         </div>
 
-        <Field label="Display name" value={form.name} onChange={(v) => update('name', v)} required />
+        <Field label="Display name" value={form.name} onChange={(v) => update('name', v)} required maxLength={100} />
         <Field label="Tagline" value={form.tagline} onChange={(v) => update('tagline', v)} placeholder="A short one-line descriptor" />
         <div>
-          <label className="label-eyebrow block">Bio</label>
+          <label htmlFor="bio" className="label-eyebrow block">Bio</label>
           <textarea
+            id="bio"
             value={form.bio}
             onChange={(e) => update('bio', e.target.value)}
             rows={5}
@@ -166,7 +174,7 @@ export function ArtistProfileEditPage() {
 
         {error && <p className="rounded-lg bg-clay-50 px-4 py-3 font-sans text-sm text-clay-600">{error}</p>}
 
-        <button type="submit" disabled={saving} className="btn-accent">
+        <button type="submit" disabled={saving || uploadingPortrait} className="btn-accent">
           {saving ? (
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
           ) : (
@@ -177,31 +185,6 @@ export function ArtistProfileEditPage() {
           )}
         </button>
       </form>
-    </div>
-  );
-}
-
-function Field({ label, value, onChange, error, placeholder, required, type = 'text' }: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  error?: string;
-  placeholder?: string;
-  required?: boolean;
-  type?: string;
-}) {
-  return (
-    <div>
-      <label className="label-eyebrow block">{label}{required && <span className="text-clay-500"> *</span>}</label>
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        required={required}
-        className={`field mt-2 ${error ? 'border-clay-400' : ''}`}
-      />
-      {error && <p className="mt-1.5 font-sans text-xs text-clay-500">{error}</p>}
     </div>
   );
 }

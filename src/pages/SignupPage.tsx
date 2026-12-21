@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link, navigate } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
+import { IconField } from '@/components/ui/IconField';
 import { Mail, Lock, User, ArrowRight, ArrowLeft, Palette, ShoppingBag } from 'lucide-react';
 
-export function SignupPage() {
+export function SignupPage({ next }: { next?: string }) {
   const { signUp } = useAuth();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -11,6 +12,7 @@ export function SignupPage() {
   const [role, setRole] = useState<'buyer' | 'artist'>('buyer');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [confirmEmail, setConfirmEmail] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -20,14 +22,25 @@ export function SignupPage() {
     }
     setLoading(true);
     setError(null);
-    const { error } = await signUp(email, password, displayName, role);
+    const { error, needsConfirmation } = await signUp(email, password, displayName, role);
     if (error) {
       setError(error);
       setLoading(false);
+    } else if (needsConfirmation) {
+      setConfirmEmail(true);
     } else {
-      navigate(role === 'artist' ? '/artist-profile-edit' : '/dashboard');
+      navigate(role === 'artist' ? '/artist-profile-edit' : next ?? '/dashboard', { replace: true });
     }
   };
+
+  if (confirmEmail) {
+    return (
+      <div className="container-content flex flex-col items-center justify-center gap-4 py-32 text-center">
+        <p className="font-serif text-3xl text-ink">Check your email</p>
+        <p className="max-w-md font-sans text-sm text-ink-muted">We've sent a link to {email}. Open it to confirm your address and finish creating your account.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="container-content flex items-center justify-center py-16 lg:py-24">
@@ -45,6 +58,7 @@ export function SignupPage() {
           <button
             type="button"
             onClick={() => setRole('buyer')}
+            aria-pressed={role === 'buyer'}
             className={`flex flex-col items-center gap-2 rounded-xl border p-4 transition-all ${
               role === 'buyer'
                 ? 'border-clay-400 bg-clay-50 text-ink'
@@ -58,6 +72,7 @@ export function SignupPage() {
           <button
             type="button"
             onClick={() => setRole('artist')}
+            aria-pressed={role === 'artist'}
             className={`flex flex-col items-center gap-2 rounded-xl border p-4 transition-all ${
               role === 'artist'
                 ? 'border-clay-400 bg-clay-50 text-ink'
@@ -71,53 +86,12 @@ export function SignupPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-5">
-          <div>
-            <label className="label-eyebrow block">Display name</label>
-            <div className="relative mt-2">
-              <User className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" strokeWidth={1.5} />
-              <input
-                type="text"
-                required
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="field pl-10"
-                placeholder="Your name"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="label-eyebrow block">Email</label>
-            <div className="relative mt-2">
-              <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" strokeWidth={1.5} />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="field pl-10"
-                placeholder="you@example.com"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="label-eyebrow block">Password</label>
-            <div className="relative mt-2">
-              <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" strokeWidth={1.5} />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="field pl-10"
-                placeholder="At least 6 characters"
-              />
-            </div>
-          </div>
+          <IconField label="Display name" icon={User} type="text" autoComplete="name" maxLength={100} value={displayName} onChange={setDisplayName} placeholder="Your name" />
+          <IconField label="Email" icon={Mail} type="email" autoComplete="email" value={email} onChange={setEmail} placeholder="you@example.com" />
+          <IconField label="Password" icon={Lock} type="password" autoComplete="new-password" minLength={6} value={password} onChange={setPassword} placeholder="At least 6 characters" />
 
           {error && (
-            <p className="rounded-lg bg-clay-50 px-4 py-3 font-sans text-sm text-clay-600">{error}</p>
+            <p role="alert" className="rounded-lg bg-clay-50 px-4 py-3 font-sans text-sm text-clay-600">{error}</p>
           )}
 
           <button type="submit" disabled={loading} className="btn-accent w-full">

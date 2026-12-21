@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, navigate } from '@/lib/router';
+import { Link, loginPath, navigate } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import {
   fetchArtistByUserId,
@@ -8,10 +8,15 @@ import {
   createArtwork,
   updateArtwork,
   uploadArtworkImage,
-  CATEGORIES,
 } from '@/lib/data';
-import type { ArtCategory } from '@/lib/types';
+import { Field } from '@/components/ui/Field';
+import { LoadError } from '@/components/ui/LoadError';
+import { CATEGORIES, type ArtCategory } from '@/lib/types';
 import { ArrowLeft, Upload, X, Check, Plus } from 'lucide-react';
+
+// Stripe's limits for a single charge; the database enforces the same range.
+const MIN_PRICE = 0.5;
+const MAX_PRICE = 999999.99;
 
 interface ArtworkUploadPageProps {
   editSlug?: string;
@@ -22,6 +27,9 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
   const [artistId, setArtistId] = useState<string | null>(null);
   const [artworkId, setArtworkId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Reserved and sold pieces keep the price they were bought at. */
+  const [priceLocked, setPriceLocked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,26 +53,29 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
 
   useEffect(() => {
     if (!loading && !user) {
-      navigate('/login');
+      navigate(loginPath(), { replace: true });
       return;
     }
     if (!user) return;
 
     fetchArtistByUserId(user.id).then(async (artist) => {
       if (!artist) {
-        navigate('/artist-profile-edit');
+        navigate('/artist-profile-edit', { replace: true });
         return;
       }
       setArtistId(artist.id);
 
       if (editSlug) {
         const artwork = await fetchArtworkBySlug(editSlug);
-        if (artwork) {
+        if (!artwork || artwork.artist_id !== artist.id) {
+          setLoadError("This artwork doesn't exist or isn't yours to edit.");
+        } else {
           setArtworkId(artwork.id);
+          setPriceLocked(artwork.status !== 'available');
           setForm({
             title: artwork.title,
             description: artwork.description || '',
-            price: String(artwork.price),
+            price: artwork.price === null ? '' : String(artwork.price),
             medium: artwork.medium || '',
             category: artwork.category,
             year: artwork.year?.toString() || '',
@@ -81,6 +92,10 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
         }
       }
       setPreparing(false);
+    }).catch((err) => {
+      console.error('Failed to prepare artwork form', err);
+      setLoadError("We couldn't load this page.");
+      setPreparing(false);
     });
   }, [user, loading, editSlug]);
 
@@ -88,6 +103,7 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
     return <div className="container-content py-16"><div className="shimmer h-12 w-64 rounded" /></div>;
   }
 
+  if (loadError) return <LoadError message={loadError} />;
   if (!user || !artistId) return null;
 
   const update = (field: keyof typeof form, value: string | boolean) => {
@@ -96,7 +112,9 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, isPrimary: boolean) => {
     const file = e.target.files?.[0];
+    e.target.value = ''; // allow choosing the same file again
     if (!file || !user) return;
+    setError(null);
     setUploadingImage(true);
     const { url, error } = await uploadArtworkImage(file, user.id);
     setUploadingImage(false);
@@ -125,9 +143,9 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
       return;
     }
 
-    const priceNum = parseFloat(form.price);
-    if (isNaN(priceNum) || priceNum <= 0) {
-      setError('Please enter a valid price');
+    const priceNum = Number(form.price);
+    if (!priceLocked && !(priceNum >= MIN_PRICE && priceNum <= MAX_PRICE)) {
+      setError('Please enter a price between $0.50 and $999,999.99');
       setSaving(false);
       return;
     }
@@ -136,18 +154,18 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
       const { error } = await updateArtwork(artworkId, {
         title: form.title,
         description: form.description,
-        price: priceNum,
+        ...(!priceLocked && { price: priceNum }),
         medium: form.medium,
         category: form.category,
-        year: form.year ? parseInt(form.year) : undefined,
-        width_cm: form.width_cm ? parseFloat(form.width_cm) : undefined,
-        height_cm: form.height_cm ? parseFloat(form.height_cm) : undefined,
+        year: form.year ? parseInt(form.year) : null,
+        width_cm: form.width_cm ? parseFloat(form.width_cm) : null,
+        height_cm: form.height_cm ? parseFloat(form.height_cm) : null,
         image_url: form.image_url,
         style: form.style,
         shipping_info: form.shipping_info,
         featured: form.featured,
         curated: form.curated,
-      });
+      }, extraImages);
       if (error) { setError(error); setSaving(false); return; }
       navigate('/artist-dashboard');
     } else {
@@ -170,7 +188,8 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
         },
         extraImages,
       );
-      if (error) { setError(error); setSaving(false); return; }
+      if (!slug) { setError(error); setSaving(false); return; }
+      if (error) alert(error); // published, but without its additional images
       navigate(`/artwork/${slug}`);
     }
   };
@@ -191,7 +210,7 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
         <div className="space-y-4">
           {/* Primary image */}
           <div>
-            <label className="label-eyebrow block">Primary image *</label>
+            <p className="label-eyebrow">Primary image *</p>
             <div className="mt-2 aspect-[4/5] w-full overflow-hidden rounded-2xl border-2 border-dashed border-paper-line bg-paper-deep">
               {form.image_url ? (
                 <img src={form.image_url} alt="Primary" className="h-full w-full object-cover" />
@@ -199,7 +218,7 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
                 <label className="flex h-full cursor-pointer flex-col items-center justify-center gap-2 text-ink-faint">
                   <Upload className="h-8 w-8" strokeWidth={1} />
                   <span className="font-sans text-sm">{uploadingImage ? 'Uploading…' : 'Click to upload'}</span>
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, true)} />
+                  <input type="file" accept="image/*" className="sr-only" onChange={(e) => handleImageUpload(e, true)} />
                 </label>
               )}
             </div>
@@ -207,14 +226,14 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
               <label className="btn-outline mt-2 w-full cursor-pointer justify-center">
                 <Upload className="h-4 w-4" strokeWidth={1.5} />
                 Replace primary
-                <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, true)} />
+                <input type="file" accept="image/*" className="sr-only" onChange={(e) => handleImageUpload(e, true)} />
               </label>
             )}
           </div>
 
           {/* Additional images */}
           <div>
-            <label className="label-eyebrow block">Additional images</label>
+            <p className="label-eyebrow">Additional images</p>
             <div className="mt-2 grid grid-cols-3 gap-3">
               {extraImages.map((url, idx) => (
                 <div key={idx} className="relative aspect-square overflow-hidden rounded-lg border border-paper-line">
@@ -222,6 +241,7 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
                   <button
                     type="button"
                     onClick={() => removeExtraImage(idx)}
+                    aria-label={`Remove additional image ${idx + 1}`}
                     className="absolute right-1 top-1 rounded-full bg-ink/60 p-1 text-white transition-colors hover:bg-ink"
                   >
                     <X className="h-3 w-3" strokeWidth={2} />
@@ -232,7 +252,7 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
                 <label className="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-paper-line text-ink-faint transition-colors hover:border-ink/20">
                   <Plus className="h-5 w-5" strokeWidth={1.5} />
                   <span className="font-sans text-xs">Add</span>
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, false)} />
+                  <input type="file" accept="image/*" className="sr-only" onChange={(e) => handleImageUpload(e, false)} />
                 </label>
               )}
             </div>
@@ -241,10 +261,11 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
 
         {/* Details */}
         <div className="space-y-5">
-          <Field label="Title" value={form.title} onChange={(v) => update('title', v)} required />
+          <Field label="Title" value={form.title} onChange={(v) => update('title', v)} required maxLength={200} />
           <div>
-            <label className="label-eyebrow block">Description</label>
+            <label htmlFor="description" className="label-eyebrow block">Description</label>
             <textarea
+              id="description"
               value={form.description}
               onChange={(e) => update('description', e.target.value)}
               rows={4}
@@ -253,10 +274,11 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Price (USD)" value={form.price} onChange={(v) => update('price', v)} type="number" required placeholder="0" />
+            <Field label="Price (USD)" value={form.price} onChange={(v) => update('price', v)} type="number" min={MIN_PRICE} max={MAX_PRICE} step="0.01" required={!priceLocked} disabled={priceLocked} placeholder={priceLocked ? 'Cannot be changed' : '0'} />
             <div>
-              <label className="label-eyebrow block">Category</label>
+              <label htmlFor="category" className="label-eyebrow block">Category</label>
               <select
+                id="category"
                 value={form.category}
                 onChange={(e) => update('category', e.target.value as ArtCategory)}
                 className="field mt-2"
@@ -272,13 +294,14 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
             <Field label="Style" value={form.style} onChange={(v) => update('style', v)} placeholder="Abstract, Realism…" />
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Year" value={form.year} onChange={(v) => update('year', v)} type="number" placeholder="2025" />
-            <Field label="Width (cm)" value={form.width_cm} onChange={(v) => update('width_cm', v)} type="number" placeholder="50" />
-            <Field label="Height (cm)" value={form.height_cm} onChange={(v) => update('height_cm', v)} type="number" placeholder="70" />
+            <Field label="Year" value={form.year} onChange={(v) => update('year', v)} type="number" step="1" min="0" placeholder="2025" />
+            <Field label="Width (cm)" value={form.width_cm} onChange={(v) => update('width_cm', v)} type="number" step="0.1" min="0" placeholder="50" />
+            <Field label="Height (cm)" value={form.height_cm} onChange={(v) => update('height_cm', v)} type="number" step="0.1" min="0" placeholder="70" />
           </div>
           <div>
-            <label className="label-eyebrow block">Shipping information</label>
+            <label htmlFor="shipping" className="label-eyebrow block">Shipping information</label>
             <textarea
+              id="shipping"
               value={form.shipping_info}
               onChange={(e) => update('shipping_info', e.target.value)}
               rows={2}
@@ -310,7 +333,7 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
 
           {error && <p className="rounded-lg bg-clay-50 px-4 py-3 font-sans text-sm text-clay-600">{error}</p>}
 
-          <button type="submit" disabled={saving} className="btn-accent">
+          <button type="submit" disabled={saving || uploadingImage} className="btn-accent">
             {saving ? (
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
             ) : (
@@ -322,32 +345,6 @@ export function ArtworkUploadPage({ editSlug }: ArtworkUploadPageProps) {
           </button>
         </div>
       </form>
-    </div>
-  );
-}
-
-function Field({ label, value, onChange, error, placeholder, required, type = 'text' }: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  error?: string;
-  placeholder?: string;
-  required?: boolean;
-  type?: string;
-}) {
-  return (
-    <div>
-      <label className="label-eyebrow block">{label}{required && <span className="text-clay-500"> *</span>}</label>
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        required={required}
-        step={type === 'number' ? '0.01' : undefined}
-        className={`field mt-2 ${error ? 'border-clay-400' : ''}`}
-      />
-      {error && <p className="mt-1.5 font-sans text-xs text-clay-500">{error}</p>}
     </div>
   );
 }

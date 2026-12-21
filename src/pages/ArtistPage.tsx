@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link, navigate } from '@/lib/router';
+import { Link, loginPath, navigate } from '@/lib/router';
 import { ArtworkCard } from '@/components/ArtworkCard';
 import { fetchArtistBySlug, fetchArtworksByArtist, toggleFollow, isFollowing, fetchFollowerCount } from '@/lib/data';
-import { formatPrice } from '@/lib/format';
+import { externalUrl, formatPrice, priceLabel, socialUrl } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import type { Artist, Artwork } from '@/lib/types';
 import { ArrowLeft, MapPin, Sparkles, Grid2x2, Heart, Globe, Instagram, Twitter, Users } from 'lucide-react';
@@ -20,6 +20,9 @@ export function ArtistPage({ slug }: { slug: string }) {
     let active = true;
     setLoading(true);
     setError(false);
+    setArtworks([]);
+    setFollowerCount(0);
+    setFollowing(false);
     fetchArtistBySlug(slug)
       .then((data) => {
         if (!active) return;
@@ -55,7 +58,7 @@ export function ArtistPage({ slug }: { slug: string }) {
 
   const handleFollow = async () => {
     if (!artist) return;
-    if (!user) { navigate('/login'); return; }
+    if (!user) { navigate(loginPath()); return; }
     const { following: f, error } = await toggleFollow(artist.id);
     if (error) return;
     setFollowing(f);
@@ -92,18 +95,18 @@ export function ArtistPage({ slug }: { slug: string }) {
 
   const selectedWorks = artworks.filter((a) => a.featured);
   const fullCollection = artworks;
-  const availableCount = artworks.filter((a) => a.status === 'available').length;
-  const priceRange = artworks.length
-    ? {
-        min: Math.min(...artworks.map((a) => Number(a.price))),
-        max: Math.max(...artworks.map((a) => Number(a.price))),
-      }
-    : null;
+  // Only what's for sale: including sold pieces would reveal their price.
+  const prices = artworks.filter((a) => a.status === 'available').map((a) => Number(a.price));
+  const availableCount = prices.length;
+  const priceRange = availableCount > 0 ? { min: Math.min(...prices), max: Math.max(...prices) } : null;
 
   const socialLinks: { url: string; icon: React.ReactNode; label: string }[] = [];
-  if (artist.website) socialLinks.push({ url: artist.website, icon: <Globe className="h-4 w-4" strokeWidth={1.5} />, label: 'Website' });
-  if (artist.instagram) socialLinks.push({ url: artist.instagram.startsWith('http') ? artist.instagram : `https://instagram.com/${artist.instagram.replace('@', '')}`, icon: <Instagram className="h-4 w-4" strokeWidth={1.5} />, label: 'Instagram' });
-  if (artist.twitter) socialLinks.push({ url: artist.twitter.startsWith('http') ? artist.twitter : `https://twitter.com/${artist.twitter.replace('@', '')}`, icon: <Twitter className="h-4 w-4" strokeWidth={1.5} />, label: 'Twitter' });
+  const website = externalUrl(artist.website);
+  const instagram = socialUrl('instagram.com', artist.instagram);
+  const twitter = socialUrl('twitter.com', artist.twitter);
+  if (website) socialLinks.push({ url: website, icon: <Globe className="h-4 w-4" strokeWidth={1.5} />, label: 'Website' });
+  if (instagram) socialLinks.push({ url: instagram, icon: <Instagram className="h-4 w-4" strokeWidth={1.5} />, label: 'Instagram' });
+  if (twitter) socialLinks.push({ url: twitter, icon: <Twitter className="h-4 w-4" strokeWidth={1.5} />, label: 'Twitter' });
 
   return (
     <div>
@@ -143,7 +146,7 @@ export function ArtistPage({ slug }: { slug: string }) {
               )}
               {priceRange && (
                 <span className="font-sans text-sm text-ink-muted">
-                  Works from {formatPrice(priceRange.min)} – {formatPrice(priceRange.max)}
+                  Works from {formatPrice(priceRange.min)}{priceRange.max > priceRange.min && ` – ${formatPrice(priceRange.max)}`}
                 </span>
               )}
               <span className="font-sans text-sm text-ink-muted">
@@ -241,7 +244,7 @@ export function ArtistPage({ slug }: { slug: string }) {
             </div>
           </div>
           <p className="mt-4 max-w-2xl font-sans text-base leading-relaxed text-ink-muted">
-            Every available work by {artist.name.split(' ')[0]}, newest first.
+            Every work by {artist.name.split(' ')[0]}, newest first.
           </p>
 
           {fullCollection.length === 0 ? (
@@ -262,7 +265,6 @@ export function ArtistPage({ slug }: { slug: string }) {
 }
 
 function SelectedWorkTile({ work, className, large }: { work: Artwork; className?: string; large?: boolean }) {
-  const sold = work.status === 'sold';
   return (
     <Link
       to={`/artwork/${work.slug}`}
@@ -277,14 +279,14 @@ function SelectedWorkTile({ work, className, large }: { work: Artwork; className
         className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-ink/70 via-ink/0 to-transparent opacity-80 transition-opacity duration-500 group-hover:opacity-90" />
-      {sold && (
-        <div className="absolute right-4 top-4 rounded-full bg-paper px-3 py-1 label-eyebrow text-ink">Sold</div>
+      {work.status !== 'available' && (
+        <div className="absolute right-4 top-4 rounded-full bg-paper px-3 py-1 label-eyebrow text-ink">{work.status === 'sold' ? 'Sold' : 'Sale pending'}</div>
       )}
       <div className="absolute inset-x-0 bottom-0 p-6">
         <h3 className={`font-serif text-paper ${large ? 'text-2xl' : 'text-xl'}`}>{work.title}</h3>
         <div className="mt-1.5 flex items-center justify-between">
           <span className="font-sans text-sm text-paper/80">{work.medium}</span>
-          <span className="font-sans text-sm font-medium text-paper">{formatPrice(Number(work.price))}</span>
+          <span className="font-sans text-sm font-medium text-paper">{work.status === 'sold' ? '' : priceLabel(work)}</span>
         </div>
       </div>
     </Link>

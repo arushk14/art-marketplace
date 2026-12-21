@@ -1,11 +1,10 @@
 import { Link } from '@/lib/router';
-import { Instagram, Mail } from 'lucide-react';
 
 export function Footer() {
   return (
     <footer className="mt-24 border-t border-paper-line bg-paper-warm">
       <div className="container-content py-16">
-        <div className="grid gap-12 md:grid-cols-[1.5fr_1fr_1fr]">
+        <div className="grid gap-12 md:grid-cols-[1.5fr_1fr]">
           {/* Brand */}
           <div className="max-w-sm">
             <Link to="/" className="flex items-baseline">
@@ -19,24 +18,6 @@ export function Footer() {
               from independent artists around the world and collect work that speaks
               to you.
             </p>
-            <div className="mt-6 flex items-center gap-4">
-              <a
-                href="#"
-                onClick={(e) => e.preventDefault()}
-                className="text-ink-muted transition-colors hover:text-clay-500"
-                aria-label="Instagram"
-              >
-                <Instagram className="h-5 w-5" strokeWidth={1.5} />
-              </a>
-              <a
-                href="#"
-                onClick={(e) => e.preventDefault()}
-                className="text-ink-muted transition-colors hover:text-clay-500"
-                aria-label="Email"
-              >
-                <Mail className="h-5 w-5" strokeWidth={1.5} />
-              </a>
-            </div>
           </div>
 
           {/* Explore */}
@@ -54,40 +35,13 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link to="/shop" className="font-sans text-sm text-ink-muted hover:text-ink">
+                <Link to="/shop?category=Painting" className="font-sans text-sm text-ink-muted hover:text-ink">
                   Paintings
                 </Link>
               </li>
               <li>
-                <Link to="/shop" className="font-sans text-sm text-ink-muted hover:text-ink">
+                <Link to="/shop?category=Photography" className="font-sans text-sm text-ink-muted hover:text-ink">
                   Photography
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          {/* About */}
-          <div>
-            <h3 className="label-eyebrow mb-4">Studio</h3>
-            <ul className="space-y-3">
-              <li>
-                <Link to="/" className="font-sans text-sm text-ink-muted hover:text-ink">
-                  Our Story
-                </Link>
-              </li>
-              <li>
-                <Link to="/" className="font-sans text-sm text-ink-muted hover:text-ink">
-                  Collecting Guide
-                </Link>
-              </li>
-              <li>
-                <Link to="/" className="font-sans text-sm text-ink-muted hover:text-ink">
-                  Shipping & Returns
-                </Link>
-              </li>
-              <li>
-                <Link to="/" className="font-sans text-sm text-ink-muted hover:text-ink">
-                  Contact
                 </Link>
               </li>
             </ul>

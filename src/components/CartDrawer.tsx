@@ -46,9 +46,10 @@ export function CartDrawer({ open, onClose }: CartDrawerProps) {
 
       {/* Panel */}
       <aside
-        className={`fixed right-0 top-0 z-50 flex h-full w-full max-w-md flex-col bg-paper shadow-2xl transition-transform duration-400 ease-out ${
-          open ? 'translate-x-0' : 'translate-x-full'
+        className={`fixed right-0 top-0 z-50 flex h-full w-full max-w-md flex-col bg-paper shadow-2xl transition-[transform,visibility] duration-300 ease-out ${
+          open ? 'visible translate-x-0' : 'invisible translate-x-full'
         }`}
+        role="dialog"
         aria-label="Shopping cart"
         aria-hidden={!open}
       >
@@ -138,9 +139,6 @@ export function CartDrawer({ open, onClose }: CartDrawerProps) {
                   {formatPrice(subtotal)}
                 </span>
               </div>
-              <p className="mt-1.5 font-sans text-xs text-ink-muted">
-                Shipping and taxes calculated at checkout.
-              </p>
               <button
                 onClick={() => {
                   onClose();

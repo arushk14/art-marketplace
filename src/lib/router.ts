@@ -1,18 +1,21 @@
 import { useSyncExternalStore } from 'react';
+import { CATEGORIES, type ArtCategory } from '@/lib/types';
 
 export { Link } from '@/components/ui/Link';
 
 export type Route =
   | { name: 'home' }
-  | { name: 'shop' }
+  | { name: 'shop'; category?: ArtCategory }
   | { name: 'artists' }
   | { name: 'artwork'; slug: string }
   | { name: 'artist'; slug: string }
   | { name: 'cart' }
   | { name: 'checkout' }
-  | { name: 'confirmation' }
-  | { name: 'login' }
-  | { name: 'signup' }
+  | { name: 'login'; next?: string }
+  | { name: 'signup'; next?: string }
+  | { name: 'forgot-password'; expired: boolean }
+  | { name: 'reset-password' }
+  | { name: 'email-link' }
   | { name: 'dashboard' }
   | { name: 'artist-dashboard' }
   | { name: 'artist-edit-artwork'; slug: string }
@@ -24,18 +27,27 @@ export type Route =
 
 export function parseHash(hash: string): Route {
   const clean = hash.replace(/^#/, '').replace(/^\//, '');
-  const [pathPart, queryPart] = clean.split('?');
+  // Returning from a Supabase email; AuthProvider redirects once it's processed.
+  if (/^(access_token|error)=/.test(clean)) return { name: 'email-link' };
+
+  const queryStart = clean.indexOf('?');
+  const pathPart = queryStart === -1 ? clean : clean.slice(0, queryStart);
+  const params = new URLSearchParams(queryStart === -1 ? '' : clean.slice(queryStart + 1));
   const parts = pathPart.split('/').filter(Boolean);
-  const params = new URLSearchParams(queryPart || '');
+
+  // Only follow `next` to pages of this app.
+  const nextParam = params.get('next');
+  const next = nextParam?.startsWith('/') ? nextParam : undefined;
 
   if (parts.length === 0) return { name: 'home' };
-  if (parts[0] === 'shop') return { name: 'shop' };
+  if (parts[0] === 'shop') return { name: 'shop', category: CATEGORIES.find((c) => c === params.get('category')) };
   if (parts[0] === 'artists') return { name: 'artists' };
   if (parts[0] === 'cart') return { name: 'cart' };
   if (parts[0] === 'checkout') return { name: 'checkout' };
-  if (parts[0] === 'confirmation') return { name: 'confirmation' };
-  if (parts[0] === 'login') return { name: 'login' };
-  if (parts[0] === 'signup') return { name: 'signup' };
+  if (parts[0] === 'login') return { name: 'login', next };
+  if (parts[0] === 'signup') return { name: 'signup', next };
+  if (parts[0] === 'forgot-password') return { name: 'forgot-password', expired: params.has('expired') };
+  if (parts[0] === 'reset-password') return { name: 'reset-password' };
   if (parts[0] === 'dashboard') return { name: 'dashboard' };
   if (parts[0] === 'artist-dashboard') return { name: 'artist-dashboard' };
   if (parts[0] === 'artist-upload') return { name: 'artist-upload' };
@@ -78,16 +90,23 @@ export function useRoute(): Route {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function navigate(path: string) {
-  const target = path.startsWith('#') ? path : `#${path}`;
+/** Use `replace` for redirects, so the Back button doesn't return to the page that redirected. */
+export function navigate(path: string, options: { replace?: boolean } = {}) {
+  const target = href(path);
   if (window.location.hash === target) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
-  window.location.hash = target;
+  if (options.replace) window.location.replace(target);
+  else window.location.hash = target;
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
 export function href(path: string): string {
   return path.startsWith('#') ? path : `#${path}`;
+}
+
+/** The sign-in page, returning to the current page afterwards. */
+export function loginPath(): string {
+  return `/login?next=${encodeURIComponent(window.location.hash.slice(1) || '/')}`;
 }

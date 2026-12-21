@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Link, navigate } from '@/lib/router';
+import { Link, loginPath, navigate } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { fetchOrders, fetchWishlist, fetchFollowedArtists, fetchBuyerPurchases } from '@/lib/data';
 import { formatPrice } from '@/lib/format';
 import type { OrderWithItems, WishlistItem, Artist, PurchaseWithDetails } from '@/lib/types';
 import { ShoppingBag, Heart, Users, Package, ArrowRight } from 'lucide-react';
 import { ArtworkCard } from '@/components/ArtworkCard';
+import { LoadError } from '@/components/ui/LoadError';
 
 export function BuyerDashboardPage() {
   const { user, profile, loading } = useAuth();
@@ -15,10 +16,11 @@ export function BuyerDashboardPage() {
   const [followed, setFollowed] = useState<Artist[]>([]);
   const [tab, setTab] = useState<'orders' | 'wishlist' | 'following'>('orders');
   const [dataLoading, setDataLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) {
-      navigate('/login');
+      navigate(loginPath(), { replace: true });
       return;
     }
     if (!user) return;
@@ -28,9 +30,10 @@ export function BuyerDashboardPage() {
         setOrders(o);
         setWishlist(w);
         setFollowed(f);
-        setPurchases(p);
+        // Checkouts that were never paid aren't orders.
+        setPurchases(p.filter((purchase) => purchase.status !== 'cancelled' && purchase.status !== 'failed'));
       })
-      .catch((err) => console.error('Dashboard load failed', err))
+      .catch((err) => { console.error('Dashboard load failed', err); setFailed(true); })
       .finally(() => setDataLoading(false));
   }, [user, loading]);
 
@@ -48,6 +51,7 @@ export function BuyerDashboardPage() {
   }
 
   if (!user) return null;
+  if (failed) return <LoadError message="We couldn't load your dashboard." />;
 
   const totalSpent = orders.reduce((sum, o) => sum + Number(o.total), 0)
     + purchases.filter((p) => p.status === 'paid').reduce((sum, p) => sum + p.amount_cents, 0) / 100;
@@ -61,7 +65,7 @@ export function BuyerDashboardPage() {
 
       {/* Stats */}
       <div className="mt-8 grid gap-4 sm:grid-cols-3 animate-fade-up-d1">
-        <StatCard icon={<Package className="h-5 w-5" strokeWidth={1.5} />} label="Orders placed" value={orders.length.toString()} />
+        <StatCard icon={<Package className="h-5 w-5" strokeWidth={1.5} />} label="Orders placed" value={(orders.length + purchases.length).toString()} />
         <StatCard icon={<Heart className="h-5 w-5" strokeWidth={1.5} />} label="Wishlist items" value={wishlist.length.toString()} />
         <StatCard icon={<Users className="h-5 w-5" strokeWidth={1.5} />} label="Artists followed" value={followed.length.toString()} />
       </div>
@@ -73,7 +77,7 @@ export function BuyerDashboardPage() {
       )}
 
       {/* Tabs */}
-      <div className="mt-10 flex gap-1 border-b border-paper-line">
+      <div className="mt-10 flex gap-1 overflow-x-auto border-b border-paper-line">
         <TabButton active={tab === 'orders'} onClick={() => setTab('orders')} label="Orders" count={orders.length + purchases.length} />
         <TabButton active={tab === 'wishlist'} onClick={() => setTab('wishlist')} label="Wishlist" count={wishlist.length} />
         <TabButton active={tab === 'following'} onClick={() => setTab('following')} label="Following" count={followed.length} />

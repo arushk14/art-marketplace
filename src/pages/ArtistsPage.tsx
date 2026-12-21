@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { ArtistCard } from '@/components/ArtistCard';
 import { fetchAllArtists } from '@/lib/data';
 import type { Artist } from '@/lib/types';
+import { LoadError } from '@/components/ui/LoadError';
 import { Users } from 'lucide-react';
 
 export function ArtistsPage() {
   const [artists, setArtists] = useState<Artist[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -18,7 +20,7 @@ export function ArtistsPage() {
       })
       .catch((err) => {
         console.error('Failed to load artists', err);
-        if (active) setLoading(false);
+        if (active) { setFailed(true); setLoading(false); }
       });
     return () => {
       active = false;
@@ -45,6 +47,8 @@ export function ArtistsPage() {
             <div key={i} className="shimmer aspect-[3/4] w-full rounded-2xl" />
           ))}
         </div>
+      ) : failed ? (
+        <LoadError message="We couldn't load the artists." />
       ) : artists.length === 0 ? (
         <div className="mt-12 flex flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-paper-line bg-paper-warm px-6 py-20 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-paper-deep text-ink-faint">

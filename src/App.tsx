@@ -10,15 +10,17 @@ import { ArtworkDetailPage } from '@/pages/ArtworkDetailPage';
 import { ArtistPage } from '@/pages/ArtistPage';
 import { CartPage } from '@/pages/CartPage';
 import { CheckoutPage } from '@/pages/CheckoutPage';
-import { ConfirmationPage } from '@/pages/ConfirmationPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { SignupPage } from '@/pages/SignupPage';
+import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage';
+import { ResetPasswordPage } from '@/pages/ResetPasswordPage';
 import { BuyerDashboardPage } from '@/pages/BuyerDashboardPage';
 import { ArtistDashboardPage } from '@/pages/ArtistDashboardPage';
 import { ArtistProfileEditPage } from '@/pages/ArtistProfileEditPage';
 import { ArtworkUploadPage } from '@/pages/ArtworkUploadPage';
 import { PaymentSuccessPage } from '@/pages/PaymentSuccessPage';
 import { PaymentCancelledPage } from '@/pages/PaymentCancelledPage';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Link } from '@/lib/router';
 
 function NotFoundPage() {
@@ -43,7 +45,7 @@ export default function App() {
       page = <HomePage />;
       break;
     case 'shop':
-      page = <ShopPage />;
+      page = <ShopPage key={route.category} initialCategory={route.category} />;
       break;
     case 'artists':
       page = <ArtistsPage />;
@@ -60,14 +62,20 @@ export default function App() {
     case 'checkout':
       page = <CheckoutPage />;
       break;
-    case 'confirmation':
-      page = <ConfirmationPage />;
-      break;
     case 'login':
-      page = <LoginPage />;
+      page = <LoginPage next={route.next} />;
       break;
     case 'signup':
-      page = <SignupPage />;
+      page = <SignupPage next={route.next} />;
+      break;
+    case 'forgot-password':
+      page = <ForgotPasswordPage expired={route.expired} />;
+      break;
+    case 'reset-password':
+      page = <ResetPasswordPage />;
+      break;
+    case 'email-link':
+      page = <div className="container-content py-16"><div className="shimmer h-12 w-64 rounded" /></div>;
       break;
     case 'dashboard':
       page = <BuyerDashboardPage />;
@@ -79,10 +87,10 @@ export default function App() {
       page = <ArtistProfileEditPage />;
       break;
     case 'artist-upload':
-      page = <ArtworkUploadPage />;
+      page = <ArtworkUploadPage key="new" />;
       break;
     case 'artist-edit-artwork':
-      page = <ArtworkUploadPage editSlug={route.slug} />;
+      page = <ArtworkUploadPage key={route.slug} editSlug={route.slug} />;
       break;
     case 'payment-success':
       page = <PaymentSuccessPage purchaseId={route.purchaseId} sessionId={route.sessionId} />;
@@ -97,7 +105,9 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col">
       <Header onOpenCart={() => setCartOpen(true)} />
-      <main className="flex-1">{page}</main>
+      <main className="flex-1">
+        <ErrorBoundary key={JSON.stringify(route)}>{page}</ErrorBoundary>
+      </main>
       <Footer />
       <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
     </div>
