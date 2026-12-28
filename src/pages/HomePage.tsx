@@ -15,20 +15,24 @@ export function HomePage() {
   const [artists, setArtists] = useState<Artist[]>([]);
   const [artworks, setArtworks] = useState<ArtworkWithArtist[]>([]);
   const [totals, setTotals] = useState({ artists: 0, artworks: 0 });
+  // False while nothing is hand-picked and the newest works / all artists stand in.
+  const [picked, setPicked] = useState({ artists: false, artworks: false });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [allArtists, w, available] = await Promise.all([
+      const [allArtists, curated, newest] = await Promise.all([
         fetchAllArtists(),
         fetchCuratedArtworks(8),
-        fetchArtworks({ limit: 1 }), // only for the total
+        fetchArtworks({ limit: 8 }),
       ]);
       if (!active) return;
-      setArtists(allArtists.filter((a) => a.featured));
-      setTotals({ artists: allArtists.length, artworks: available.total });
-      setArtworks(w);
+      const featured = allArtists.filter((a) => a.featured);
+      setPicked({ artists: featured.length > 0, artworks: curated.length > 0 });
+      setArtists(featured.length > 0 ? featured : allArtists.slice(0, 8));
+      setArtworks(curated.length > 0 ? curated : newest.items);
+      setTotals({ artists: allArtists.length, artworks: newest.total });
       setLoading(false);
     })().catch((err) => {
       console.error('Failed to load home content', err);
@@ -122,9 +126,9 @@ export function HomePage() {
       <section className="container-content py-16 lg:py-20">
         <div className="flex items-end justify-between gap-6">
           <div>
-            <p className="label-eyebrow">Curated Collection</p>
+            <p className="label-eyebrow">{picked.artworks ? 'Curated Collection' : 'New Arrivals'}</p>
             <h2 className="mt-3 font-serif text-4xl font-light tracking-tightish text-ink">
-              This week's selected works
+              {picked.artworks ? "This week's selected works" : 'Latest works'}
             </h2>
           </div>
           <Link
@@ -144,7 +148,7 @@ export function HomePage() {
           <EmptyState
             icon={<ImageIcon className="h-10 w-10" strokeWidth={1} />}
             title="No works yet"
-            body="When artists begin listing their pieces, you'll find this week's curated selections here."
+            body="When artists begin listing their pieces, you'll find them here."
           />
         ) : (
           <div className="mt-12 grid grid-cols-2 gap-x-6 gap-y-12 md:grid-cols-3 lg:grid-cols-4">
@@ -168,7 +172,7 @@ export function HomePage() {
             <div>
               <p className="label-eyebrow">The Roster</p>
               <h2 className="mt-3 font-serif text-4xl font-light tracking-tightish text-ink">
-                Featured artists
+                {picked.artists ? 'Featured artists' : 'Meet the artists'}
               </h2>
               <p className="mt-3 max-w-lg font-sans text-base text-ink-muted">
                 Each artist has a dedicated portfolio — explore their full body of
@@ -188,7 +192,7 @@ export function HomePage() {
             <EmptyState
               icon={<Users className="h-10 w-10" strokeWidth={1} />}
               title="No artists yet"
-              body="When artists join ArtisanVault, their profiles and portfolios will be featured here."
+              body="When artists join ArtisanVault, their profiles and portfolios will appear here."
             />
           ) : (
             <div className="mt-12 grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-3 lg:grid-cols-4">
