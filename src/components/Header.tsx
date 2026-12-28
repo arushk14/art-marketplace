@@ -70,11 +70,11 @@ export function Header({ onOpenCart }: HeaderProps) {
     >
       <div className="container-content flex items-center justify-between py-5">
         {/* Logo */}
-        <Link to="/" className="flex items-baseline gap-0" ariaLabel="artzillow.studio home">
+        <Link to="/" className="flex items-baseline gap-0" ariaLabel="ArtisanVault home">
           <span className="font-serif text-2xl font-medium tracking-tightish text-ink">
-            artzillow
+            Artisan
           </span>
-          <span className="font-serif text-2xl font-light text-clay-500">.studio</span>
+          <span className="font-serif text-2xl font-light text-clay-500">Vault</span>
         </Link>
 
         {/* Desktop nav */}

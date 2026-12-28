@@ -64,7 +64,7 @@ export async function createBackend(db: TestDb) {
 
   /** Calls a function from the website, signed in as the given user. */
   const call = (name: FunctionName, userId: string | null, body: unknown) => {
-    const headers: Record<string, string> = { Origin: 'https://artzillow.studio' };
+    const headers: Record<string, string> = { Origin: 'https://artisanvault.org' };
     if (userId) headers.Authorization = `Bearer ${createToken('authenticated', userId)}`;
     return post(name, headers, JSON.stringify(body));
   };

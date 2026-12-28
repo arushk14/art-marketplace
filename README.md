@@ -1,10 +1,12 @@
-# art-marketplace
+# ArtisanVault
+
+The code behind [artisanvault.org](https://artisanvault.org).
 
 A full-stack online marketplace where artists can showcase and sell their artwork and buyers can discover, purchase, and review pieces from independent creators.
 
 ## Overview
 
-Art Marketplace is a web application designed to connect artists with buyers through an online shopping experience. The platform supports artwork listings, artist profiles, shopping carts, secure checkout, and artist dashboards for managing artwork and tracking sales.
+ArtisanVault is a web application designed to connect artists with buyers through an online shopping experience. The platform supports artwork listings, artist profiles, shopping carts, secure checkout, and artist dashboards for managing artwork and tracking sales.
 
 The project focuses on building a functional marketplace with secure authentication, database authorization, and integrated payment processing.
 
@@ -146,8 +148,8 @@ Both endpoints point to `https://<project-ref>.supabase.co/functions/v1/stripe-w
 
 ### Supabase Auth
 
-Under Authentication > URL Configuration, set the Site URL to the website's
-address and add it to the redirect URLs. Password reset links depend on this.
+Under Authentication > URL Configuration, set the Site URL to
+`https://artisanvault.org` and add the site's addresses to the redirect URLs. Password reset links depend on this.
 
 ## Good to know
 
