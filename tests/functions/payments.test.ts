@@ -38,7 +38,7 @@ describe('checkout', () => {
     expect(request['line_items[0][price_data][unit_amount]']).toBe('123455');
     expect(request['payment_intent_data[application_fee_amount]']).toBe('12346');
     expect(request['payment_intent_data[transfer_data][destination]']).toBe(seller.accountId);
-    expect(request.success_url).toBe('https://artisanvault.org/#/payment-success?session={CHECKOUT_SESSION_ID}');
+    expect(request.success_url).toBe('https://www.artisanvaults.com/#/payment-success?session={CHECKOUT_SESSION_ID}');
     expect(await purchasesOf(artwork)).toMatchObject([
       { status: 'pending', amount_cents: 123455, marketplace_fee_cents: 12346, artist_amount_cents: 111109 },
     ]);

@@ -1,6 +1,6 @@
 # ArtisanVault
 
-The code behind [artisanvault.org](https://artisanvault.org).
+The code behind [artisanvaults.com](https://www.artisanvaults.com).
 
 A full-stack online marketplace where artists can showcase and sell their artwork and buyers can discover, purchase, and review pieces from independent creators.
 
@@ -149,7 +149,7 @@ Both endpoints point to `https://<project-ref>.supabase.co/functions/v1/stripe-w
 ### Supabase Auth
 
 Under Authentication > URL Configuration, set the Site URL to
-`https://artisanvault.org` and add the site's addresses to the redirect URLs. Password reset links depend on this.
+`https://www.artisanvaults.com` and add the site's addresses to the redirect URLs. Password reset links depend on this.
 
 ## Good to know
 
